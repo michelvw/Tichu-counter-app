@@ -1,0 +1,10 @@
+_site
+.sass-cache
+.jekyll-metadata
+
+# Dependencies (tests/)
+node_modules/
+js/cloud.js
+_site/
+.env.local
+.env*.local

@@ -1,0 +1,593 @@
+import {
+  DocumentData,
+  DocumentSnapshot,
+  FieldValue,
+  serverTimestamp,
+} from "firebase/firestore";
+import {
+  AppPreferences,
+  DEFAULT_PREFERENCES,
+  FinalScores,
+  Game,
+  parseGameMode,
+  parseRankingMetric,
+  parseSessionStatus,
+  parseThemeMode,
+  PauseInterval,
+  Player,
+  PlayerInvite,
+  RoundRecord,
+  Session,
+} from "../domain/models";
+
+const VALID_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
+
+export function isValidDocId(id: string): boolean {
+  return id.length >= 1 && id.length <= 128 && VALID_ID_REGEX.test(id);
+}
+
+export function sanitizeDocId(
+  raw: string,
+  fallbackPrefix: string = "id"
+): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 110);
+  return cleaned.length > 0 ? cleaned : `${fallbackPrefix}_item`;
+}
+
+export function participantUidsFor(
+  ownerUid: string,
+  playerIds: string[],
+  playersById: Record<string, Player>
+): string[] {
+  const set = new Set<string>();
+  if (ownerUid) set.add(ownerUid);
+  for (const pid of playerIds) {
+    const linked = playersById[pid]?.linkedUid;
+    if (linked) set.add(linked);
+  }
+  return Array.from(set).slice(0, 10);
+}
+
+export function gamePlayerIds(game: Game): string[] {
+  const all = [...game.teams.flat(), ...game.fixedTeam, ...game.pool];
+  return Array.from(new Set(all.filter((id) => Boolean(id)))).slice(0, 6);
+}
+
+export function playerNamesFor(
+  playerIds: string[],
+  playersById: Record<string, Player>,
+  fallback: Record<string, string> = {}
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  const unique = Array.from(new Set(playerIds.filter((id) => isValidDocId(id)))).slice(
+    0,
+    10
+  );
+  for (const id of unique) {
+    const resolved =
+      playersById[id]?.name.trim() || fallback[id]?.trim() || "";
+    if (resolved) {
+      out[id] = resolved.slice(0, 60);
+    }
+  }
+  return out;
+}
+
+export function sanitizePlayerNamesMap(
+  names: Record<string, string>
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [id, name] of Object.entries(names)) {
+    if (count >= 10) break;
+    const trimmed = name.trim();
+    if (isValidDocId(id) && trimmed) {
+      out[id] = trimmed.slice(0, 60);
+      count++;
+    }
+  }
+  return out;
+}
+
+// ---- UserSettings ----
+
+export function userSettingsToCreateMap(
+  uid: string,
+  displayName: string,
+  prefs: AppPreferences,
+  localMigratedAt: number | null = null
+): Record<string, unknown> {
+  const map: Record<string, unknown> = {
+    uid,
+    displayName: displayName.trim().slice(0, 80),
+    themeMode: prefs.themeMode,
+    winThreshold: Math.min(100000, Math.max(1, Math.trunc(prefs.winThreshold))),
+    chipsVisible: prefs.chipsVisible,
+    modeHintDismissed: prefs.modeHintDismissed,
+    playersRankingSort: prefs.playersRankingSort.slice(0, 40),
+    sessionRankingSort: prefs.sessionRankingSort.slice(0, 40),
+    quickTeamAName: (prefs.quickTeamAName.trim() || "Team A").slice(0, 60),
+    quickTeamBName: (prefs.quickTeamBName.trim() || "Team B").slice(0, 60),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (prefs.currentSessionGameId && isValidDocId(prefs.currentSessionGameId)) {
+    map.currentSessionGameId = prefs.currentSessionGameId;
+  }
+  if (prefs.quickGameId && isValidDocId(prefs.quickGameId)) {
+    map.quickGameId = prefs.quickGameId;
+  }
+  if (localMigratedAt != null && localMigratedAt >= 0) {
+    map.localMigratedAt = localMigratedAt;
+  }
+  return map;
+}
+
+export function preferencesFromSnapshot(
+  snap: DocumentSnapshot<DocumentData>,
+  fallback: AppPreferences = DEFAULT_PREFERENCES
+): AppPreferences {
+  const data = snap.data({ serverTimestamps: "estimate" });
+  if (!data) return fallback;
+  const winVal =
+    typeof data.winThreshold === "number"
+      ? Math.min(100000, Math.max(1, Math.trunc(data.winThreshold)))
+      : fallback.winThreshold;
+
+  return {
+    themeMode: parseThemeMode(
+      typeof data.themeMode === "string" ? data.themeMode : fallback.themeMode
+    ),
+    winThreshold: winVal,
+    chipsVisible:
+      typeof data.chipsVisible === "boolean"
+        ? data.chipsVisible
+        : fallback.chipsVisible,
+    modeHintDismissed:
+      typeof data.modeHintDismissed === "boolean"
+        ? data.modeHintDismissed
+        : fallback.modeHintDismissed,
+    playersRankingSort: parseRankingMetric(
+      typeof data.playersRankingSort === "string"
+        ? data.playersRankingSort
+        : fallback.playersRankingSort
+    ),
+    sessionRankingSort: parseRankingMetric(
+      typeof data.sessionRankingSort === "string"
+        ? data.sessionRankingSort
+        : fallback.sessionRankingSort
+    ),
+    currentSessionGameId:
+      typeof data.currentSessionGameId === "string" &&
+      data.currentSessionGameId.trim()
+        ? data.currentSessionGameId
+        : null,
+    quickGameId:
+      typeof data.quickGameId === "string" && data.quickGameId.trim()
+        ? data.quickGameId
+        : null,
+    quickTeamAName:
+      typeof data.quickTeamAName === "string" && data.quickTeamAName.trim()
+        ? data.quickTeamAName
+        : fallback.quickTeamAName,
+    quickTeamBName:
+      typeof data.quickTeamBName === "string" && data.quickTeamBName.trim()
+        ? data.quickTeamBName
+        : fallback.quickTeamBName,
+  };
+}
+
+// ---- Player ----
+
+export function playerToCreateMap(
+  player: Player,
+  ownerUid: string
+): Record<string, unknown> {
+  const memberUids = Array.from(
+    new Set([ownerUid, player.linkedUid].filter((x): x is string => Boolean(x)))
+  ).slice(0, 2);
+
+  const map: Record<string, unknown> = {
+    ownerUid,
+    memberUids,
+    name: (player.name.trim() || "Player").slice(0, 60),
+    active: player.active,
+    createdAtMs: Math.max(0, Math.trunc(player.createdAt)),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (player.linkedUid && isValidDocId(player.linkedUid)) {
+    map.linkedUid = player.linkedUid;
+  }
+  if (player.linkedLabel && player.linkedLabel.trim()) {
+    map.linkedLabel = player.linkedLabel.trim().slice(0, 80);
+  }
+  if (player.statsResetAt != null && player.statsResetAt >= 0) {
+    map.statsResetAt = Math.trunc(player.statsResetAt);
+  }
+  return map;
+}
+
+export function playerFromSnapshot(
+  snap: DocumentSnapshot<DocumentData>
+): Player | null {
+  const data = snap.data({ serverTimestamps: "estimate" });
+  if (!data) return null;
+  return {
+    id: snap.id,
+    name:
+      typeof data.name === "string" && data.name.trim() ? data.name : "Player",
+    active: typeof data.active === "boolean" ? data.active : true,
+    createdAt: typeof data.createdAtMs === "number" ? data.createdAtMs : 0,
+    statsResetAt:
+      typeof data.statsResetAt === "number" ? data.statsResetAt : null,
+    ownerUid: typeof data.ownerUid === "string" ? data.ownerUid : "",
+    linkedUid:
+      typeof data.linkedUid === "string" && data.linkedUid.trim()
+        ? data.linkedUid
+        : null,
+    linkedLabel:
+      typeof data.linkedLabel === "string" && data.linkedLabel.trim()
+        ? data.linkedLabel
+        : null,
+  };
+}
+
+// ---- PlayerInvite ----
+
+export function playerInviteToCreateMap(
+  invite: PlayerInvite
+): Record<string, unknown> {
+  const map: Record<string, unknown> = {
+    ownerUid: invite.ownerUid,
+    playerId: invite.playerId,
+    playerName: (invite.playerName.trim() || "Player").slice(0, 60),
+    sessionIds: Array.from(new Set(invite.sessionIds.filter(Boolean))).slice(
+      0,
+      500
+    ),
+    gameIds: Array.from(new Set(invite.gameIds.filter(Boolean))).slice(0, 1000),
+    status: invite.status,
+    expiresAtMs: Math.max(1, Math.trunc(invite.expiresAtMs)),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (invite.claimedByUid && isValidDocId(invite.claimedByUid)) {
+    map.claimedByUid = invite.claimedByUid;
+  }
+  return map;
+}
+
+export function playerInviteFromSnapshot(
+  snap: DocumentSnapshot<DocumentData>
+): PlayerInvite | null {
+  const data = snap.data({ serverTimestamps: "estimate" });
+  if (!data) return null;
+  if (typeof data.ownerUid !== "string" || typeof data.playerId !== "string") {
+    return null;
+  }
+  return {
+    code: snap.id,
+    ownerUid: data.ownerUid,
+    playerId: data.playerId,
+    playerName:
+      typeof data.playerName === "string" && data.playerName.trim()
+        ? data.playerName
+        : "Player",
+    sessionIds: asStringList(data.sessionIds),
+    gameIds: asStringList(data.gameIds),
+    status: typeof data.status === "string" ? data.status : "pending",
+    expiresAtMs: typeof data.expiresAtMs === "number" ? data.expiresAtMs : 0,
+    claimedByUid:
+      typeof data.claimedByUid === "string" && data.claimedByUid.trim()
+        ? data.claimedByUid
+        : null,
+  };
+}
+
+// ---- Session ----
+
+export function pauseLogToMaps(
+  pauseLog: PauseInterval[]
+): Array<Record<string, unknown>> {
+  return pauseLog.slice(0, 500).map((entry) => {
+    const out: Record<string, unknown> = {
+      pausedAt: Math.max(0, Math.trunc(entry.pausedAt)),
+    };
+    if (entry.resumedAt != null && entry.resumedAt >= 0) {
+      out.resumedAt = Math.trunc(entry.resumedAt);
+    }
+    return out;
+  });
+}
+
+export function sessionToCreateMap(
+  session: Session,
+  ownerUid: string,
+  participantUids: string[]
+): Record<string, unknown> {
+  const cleanParticipants = Array.from(
+    new Set([ownerUid, ...participantUids].filter(Boolean))
+  ).slice(0, 10);
+
+  const map: Record<string, unknown> = {
+    ownerUid,
+    participantUids: cleanParticipants,
+    status: session.status,
+    playerIds: session.playerIds.filter(Boolean).slice(0, 6),
+    nextPoolStart: Math.min(2, Math.max(0, Math.trunc(session.nextPoolStart))),
+    pauseLog: pauseLogToMaps(session.pauseLog),
+    startedAtMs: Math.max(0, Math.trunc(session.startedAt)),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (session.endedAt != null && session.endedAt >= 0) {
+    map.endedAtMs = Math.trunc(session.endedAt);
+  }
+  const cleanNames = sanitizePlayerNamesMap(session.playerNames);
+  if (Object.keys(cleanNames).length > 0) {
+    map.playerNames = cleanNames;
+  }
+  return map;
+}
+
+export function sessionFromSnapshot(
+  snap: DocumentSnapshot<DocumentData>
+): Session | null {
+  const data = snap.data({ serverTimestamps: "estimate" });
+  if (!data) return null;
+  const pauseLog: PauseInterval[] = Array.isArray(data.pauseLog)
+    ? data.pauseLog
+        .map((raw): PauseInterval | null => {
+          if (!raw || typeof raw !== "object") return null;
+          const m = raw as Record<string, unknown>;
+          if (typeof m.pausedAt !== "number") return null;
+          return {
+            pausedAt: m.pausedAt,
+            resumedAt: typeof m.resumedAt === "number" ? m.resumedAt : null,
+          };
+        })
+        .filter((x): x is PauseInterval => x !== null)
+    : [];
+
+  return {
+    id: snap.id,
+    status: parseSessionStatus(
+      typeof data.status === "string" ? data.status : undefined
+    ),
+    playerIds: asStringList(data.playerIds),
+    nextPoolStart:
+      typeof data.nextPoolStart === "number"
+        ? Math.min(2, Math.max(0, Math.trunc(data.nextPoolStart)))
+        : 0,
+    pauseLog,
+    startedAt: typeof data.startedAtMs === "number" ? data.startedAtMs : 0,
+    endedAt: typeof data.endedAtMs === "number" ? data.endedAtMs : null,
+    ownerUid: typeof data.ownerUid === "string" ? data.ownerUid : "",
+    participantUids: asStringList(data.participantUids),
+    playerNames: asStringMap(data.playerNames),
+  };
+}
+
+// ---- Game ----
+
+export function finalScoresToMap(
+  scores: FinalScores
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    teamA: Math.trunc(scores.teamA),
+    teamB: Math.trunc(scores.teamB),
+  };
+  if (scores.teamC != null) {
+    out.teamC = Math.trunc(scores.teamC);
+  }
+  return out;
+}
+
+export function roundsToMaps(
+  rounds: RoundRecord[]
+): Array<Record<string, unknown>> {
+  return [...rounds]
+    .sort((a, b) => a.roundNumber - b.roundNumber)
+    .slice(0, 500)
+    .map((r) => {
+      const m: Record<string, unknown> = {
+        roundNumber: Math.trunc(r.roundNumber),
+        scores: r.scores.map((s) => Math.trunc(s)),
+        activeTeams: r.activeTeams.map((t) => Math.trunc(t)),
+        tichuMods: r.tichuMods.map((mod) => Math.trunc(mod)),
+        doubleWins: r.doubleWins.map(Boolean),
+      };
+      if (r.sittingOutPlayerId) m.sittingOutPlayerId = r.sittingOutPlayerId;
+      if (r.dealerPlayerId) m.dealerPlayerId = r.dealerPlayerId;
+      return m;
+    });
+}
+
+export function gameToCreateMap(
+  game: Game,
+  ownerUid: string,
+  participantUids: string[]
+): Record<string, unknown> {
+  const cleanParticipants = Array.from(
+    new Set([ownerUid, ...participantUids].filter(Boolean))
+  ).slice(0, 10);
+
+  const map: Record<string, unknown> = {
+    ownerUid,
+    participantUids: cleanParticipants,
+    mode: game.mode,
+    playerIds: gamePlayerIds(game),
+    team0: (game.teams[0] ?? []).slice(0, 2),
+    team1: (game.teams[1] ?? []).slice(0, 2),
+    team2: (game.teams[2] ?? []).slice(0, 2),
+    fixedTeam: game.fixedTeam.slice(0, 2),
+    pool: game.pool.slice(0, 3),
+    winThreshold: Math.min(100000, Math.max(1, Math.trunc(game.winThreshold))),
+    teamAName: (game.teamAName.trim() || "Team A").slice(0, 60),
+    teamBName: (game.teamBName.trim() || "Team B").slice(0, 60),
+    pendingNextGame: game.pendingNextGame,
+    startedAtMs: Math.max(0, Math.trunc(game.startedAt)),
+    rounds: roundsToMaps(game.rounds),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (game.sessionId && isValidDocId(game.sessionId)) {
+    map.sessionId = game.sessionId;
+  }
+  if (game.firstRestingTeam != null) {
+    map.firstRestingTeam = Math.min(2, Math.max(0, Math.trunc(game.firstRestingTeam)));
+  }
+  if (
+    game.winner &&
+    (game.winner === "A" ||
+      game.winner === "B" ||
+      game.winner === "C" ||
+      game.winner === "tie")
+  ) {
+    map.winner = game.winner;
+  }
+  if (game.finalScores) {
+    map.finalScores = finalScoresToMap(game.finalScores);
+  }
+  if (game.nextDealerPlayerId && isValidDocId(game.nextDealerPlayerId)) {
+    map.nextDealerPlayerId = game.nextDealerPlayerId;
+  }
+  if (game.endedAt != null && game.endedAt >= 0) {
+    map.endedAtMs = Math.trunc(game.endedAt);
+  }
+  const cleanNames = sanitizePlayerNamesMap(game.playerNames);
+  if (Object.keys(cleanNames).length > 0) {
+    map.playerNames = cleanNames;
+  }
+  return map;
+}
+
+export function gameFromSnapshot(
+  snap: DocumentSnapshot<DocumentData>
+): Game | null {
+  const data = snap.data({ serverTimestamps: "estimate" });
+  if (!data) return null;
+  const mode = parseGameMode(typeof data.mode === "string" ? data.mode : undefined);
+  const team0 = asStringList(data.team0);
+  const team1 = asStringList(data.team1);
+  const team2 = asStringList(data.team2);
+  const teams =
+    mode === "threeTeams"
+      ? [team0, team1, team2].filter((t) => t.length > 0)
+      : mode === "fixed"
+        ? [team0, team1].filter((t) => t.length > 0)
+        : [];
+
+  const fsRaw = data.finalScores as Record<string, unknown> | undefined;
+  const finalScores: FinalScores | null = fsRaw
+    ? {
+        teamA: typeof fsRaw.teamA === "number" ? fsRaw.teamA : 0,
+        teamB: typeof fsRaw.teamB === "number" ? fsRaw.teamB : 0,
+        teamC: typeof fsRaw.teamC === "number" ? fsRaw.teamC : null,
+      }
+    : null;
+
+  const rounds: RoundRecord[] = Array.isArray(data.rounds)
+    ? data.rounds
+        .map((raw, idx): RoundRecord | null => {
+          if (!raw || typeof raw !== "object") return null;
+          const m = raw as Record<string, unknown>;
+          const active = asIntList(m.activeTeams);
+          return {
+            id: idx + 1,
+            gameId: snap.id,
+            roundNumber:
+              typeof m.roundNumber === "number" ? m.roundNumber : idx + 1,
+            scores: asIntList(m.scores),
+            activeTeams: active.length > 0 ? active : [0, 1],
+            tichuMods: asIntList(m.tichuMods),
+            doubleWins: asBooleanList(m.doubleWins),
+            sittingOutPlayerId:
+              typeof m.sittingOutPlayerId === "string" &&
+              m.sittingOutPlayerId.trim()
+                ? m.sittingOutPlayerId
+                : null,
+            dealerPlayerId:
+              typeof m.dealerPlayerId === "string" && m.dealerPlayerId.trim()
+                ? m.dealerPlayerId
+                : null,
+          };
+        })
+        .filter((x): x is RoundRecord => x !== null)
+        .sort((a, b) => a.roundNumber - b.roundNumber)
+    : [];
+
+  return {
+    id: snap.id,
+    sessionId:
+      typeof data.sessionId === "string" && data.sessionId.trim()
+        ? data.sessionId
+        : null,
+    mode,
+    teams,
+    fixedTeam: asStringList(data.fixedTeam),
+    pool: asStringList(data.pool),
+    firstRestingTeam:
+      typeof data.firstRestingTeam === "number" ? data.firstRestingTeam : null,
+    winThreshold:
+      typeof data.winThreshold === "number" && data.winThreshold >= 1
+        ? data.winThreshold
+        : 500,
+    teamAName:
+      typeof data.teamAName === "string" && data.teamAName.trim()
+        ? data.teamAName
+        : "Team A",
+    teamBName:
+      typeof data.teamBName === "string" && data.teamBName.trim()
+        ? data.teamBName
+        : "Team B",
+    winner:
+      typeof data.winner === "string" && data.winner.trim()
+        ? data.winner
+        : null,
+    pendingNextGame: Boolean(data.pendingNextGame),
+    finalScores,
+    nextDealerPlayerId:
+      typeof data.nextDealerPlayerId === "string" &&
+      data.nextDealerPlayerId.trim()
+        ? data.nextDealerPlayerId
+        : null,
+    startedAt: typeof data.startedAtMs === "number" ? data.startedAtMs : 0,
+    endedAt: typeof data.endedAtMs === "number" ? data.endedAtMs : null,
+    rounds,
+    ownerUid: typeof data.ownerUid === "string" ? data.ownerUid : "",
+    participantUids: asStringList(data.participantUids),
+    playerNames: asStringMap(data.playerNames),
+  };
+}
+
+export function serverNowField(): FieldValue {
+  return serverTimestamp();
+}
+
+function asStringMap(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (k.trim() && typeof v === "string" && v.trim()) {
+      out[k] = v.trim();
+    }
+  }
+  return out;
+}
+
+function asStringList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((v): v is string => typeof v === "string" && v.trim().length > 0);
+}
+
+function asIntList(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((v) => (typeof v === "number" ? Math.trunc(v) : 0));
+}
+
+function asBooleanList(raw: unknown): boolean[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((v) => Boolean(v));
+}

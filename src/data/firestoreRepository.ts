@@ -1,0 +1,2391 @@
+import {
+  arrayUnion,
+  collection,
+  deleteDoc,
+  deleteField,
+  doc,
+  DocumentData,
+  DocumentReference,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  setDoc,
+  Unsubscribe,
+  UpdateData,
+  updateDoc,
+  where,
+  writeBatch,
+} from "firebase/firestore";
+import {
+  lastRecordedDealer,
+  pickDealerForRound,
+  sessionDealCounts,
+  sessionDealerHistory,
+} from "../domain/dealerSelector";
+import {
+  finalizeRotationLineupForStart,
+  getRoundLineup,
+  isValidLineupFor,
+  previewLineupForSession,
+  selectFirstRestingTeam,
+} from "../domain/lineupGenerator";
+import {
+  AppPreferences,
+  FinalScores,
+  Game,
+  Lineup,
+  PendingGuestData,
+  Player,
+  PlayerInvite,
+  RankingMetricId,
+  RoundRecord,
+  ScoreboardDraft,
+  Session,
+  ThemeMode,
+  TichuCall,
+  TICHU_CALL_META,
+} from "../domain/models";
+import {
+  applyRoundToThreeTeamTotals,
+  applyRoundToTwoTeamTotals,
+  evaluateThreeTeamWinner,
+} from "../domain/scoringEngine";
+import { decodeWithPreview, encodeBackup } from "./backupSerializer";
+import { auth, db } from "./firebaseClient";
+import {
+  friendlyFirestoreMessage,
+  handleFirestoreError,
+  isPermissionDeniedError,
+  OperationType,
+} from "./firestoreErrorHandler";
+import {
+  finalScoresToMap,
+  gameFromSnapshot,
+  gamePlayerIds,
+  gameToCreateMap,
+  isValidDocId,
+  participantUidsFor,
+  pauseLogToMaps,
+  playerFromSnapshot,
+  playerInviteFromSnapshot,
+  playerInviteToCreateMap,
+  playerNamesFor,
+  playerToCreateMap,
+  preferencesFromSnapshot,
+  roundsToMaps,
+  sanitizeDocId,
+  serverNowField,
+  sessionFromSnapshot,
+  sessionToCreateMap,
+  userSettingsToCreateMap,
+} from "./firestoreMapper";
+import { clearLocalGuestTables, readLocalGuestTables } from "./localRepository";
+import { preferencesStore } from "./preferencesStore";
+import { DecodedBackup } from "./pwaMigrationImporter";
+import { TichuRepoSnapshot, TichuRepository } from "./tichuRepository";
+
+function newId(prefix: string): string {
+  const rnd =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().replace(/-/g, "").slice(0, 12)
+      : Math.random().toString(36).slice(2, 14).padEnd(12, "0");
+  return `${prefix}_${rnd}`;
+}
+
+function newInviteCode(): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = new Uint8Array(6);
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 6; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  let suffix = "";
+  for (let i = 0; i < 6; i++) suffix += chars[bytes[i] % chars.length];
+  return `TC${suffix}`;
+}
+
+function mapsEqual(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((k) => a[k] === b[k]);
+}
+
+function arraysEqual(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((v, i) => v === b[i]);
+}
+
+export class FirestoreTichuRepository implements TichuRepository {
+  readonly isGuestMode = false;
+  readonly currentUserId: string;
+  readonly currentUserDisplayName: string;
+  readonly currentUserEmail: string | null;
+
+  private listeners = new Set<(snapshot: TichuRepoSnapshot) => void>();
+  private unsubs: Unsubscribe[] = [];
+  private cloudInitPromise: Promise<void> | null = null;
+  private cloudInitialized = false;
+
+  private preferences: AppPreferences;
+  private players: Player[] = [];
+  private sessions: Session[] = [];
+  private games: Game[] = [];
+  private streamError: string | null = null;
+  private pendingGuestMerge: PendingGuestData | null = null;
+
+  constructor(uid: string, displayName: string, email: string | null) {
+    this.currentUserId = uid;
+    this.currentUserDisplayName = displayName;
+    this.currentUserEmail = email;
+    this.preferences = preferencesStore.getSnapshot();
+    this.startListeners();
+  }
+
+  private get userSettingsRef() {
+    return doc(db, "users", this.currentUserId);
+  }
+
+  private get playersCol() {
+    return collection(db, "players");
+  }
+
+  private get invitesCol() {
+    return collection(db, "playerInvites");
+  }
+
+  private get sessionsCol() {
+    return collection(db, "sessions");
+  }
+
+  private get gamesCol() {
+    return collection(db, "games");
+  }
+
+  private requireUserId(): string {
+    const uid = auth.currentUser?.uid;
+    if (!uid || uid !== this.currentUserId) {
+      throw new Error("Please sign in with Google to continue.");
+    }
+    return uid;
+  }
+
+  private startListeners() {
+    const uid = this.currentUserId;
+
+    this.unsubs.push(
+      onSnapshot(
+        this.userSettingsRef,
+        (snap) => {
+          if (!snap.exists()) {
+            this.preferences = preferencesStore.getSnapshot();
+          } else {
+            const parsed = preferencesFromSnapshot(
+              snap,
+              preferencesStore.getSnapshot()
+            );
+            preferencesStore.setThemeMode(parsed.themeMode);
+            this.preferences = parsed;
+          }
+          this.emit();
+        },
+        (error) => this.handleStreamFailure(error, OperationType.GET, `users/${uid}`)
+      )
+    );
+
+    this.unsubs.push(
+      onSnapshot(
+        query(this.playersCol, where("memberUids", "array-contains", uid)),
+        (snap) => {
+          this.players = snap.docs
+            .map((d) => playerFromSnapshot(d))
+            .filter((p): p is Player => p !== null)
+            .sort((a, b) => {
+              if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+              return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+            });
+          this.emit();
+        },
+        (error) => this.handleStreamFailure(error, OperationType.LIST, "players")
+      )
+    );
+
+    this.unsubs.push(
+      onSnapshot(
+        query(this.sessionsCol, where("participantUids", "array-contains", uid)),
+        (snap) => {
+          this.sessions = snap.docs
+            .map((d) => sessionFromSnapshot(d))
+            .filter((s): s is Session => s !== null)
+            .sort((a, b) => a.startedAt - b.startedAt);
+          this.emit();
+        },
+        (error) => this.handleStreamFailure(error, OperationType.LIST, "sessions")
+      )
+    );
+
+    this.unsubs.push(
+      onSnapshot(
+        query(this.gamesCol, where("participantUids", "array-contains", uid)),
+        (snap) => {
+          this.games = snap.docs
+            .map((d) => gameFromSnapshot(d))
+            .filter((g): g is Game => g !== null)
+            .sort((a, b) => a.startedAt - b.startedAt);
+          this.emit();
+        },
+        (error) => this.handleStreamFailure(error, OperationType.LIST, "games")
+      )
+    );
+  }
+
+  private handleStreamFailure(error: unknown, op: OperationType, path: string) {
+    if (auth.currentUser?.uid !== this.currentUserId) return;
+    if (isPermissionDeniedError(error)) {
+      try {
+        handleFirestoreError(error, op, path);
+      } catch (wrapped) {
+        this.streamError =
+          wrapped instanceof Error ? wrapped.message : String(wrapped);
+      }
+    } else {
+      this.streamError = friendlyFirestoreMessage(error);
+    }
+    this.emit();
+  }
+
+  getSnapshot(): TichuRepoSnapshot {
+    const liveSessions = this.sessions.filter(
+      (s) => s.status === "active" || s.status === "paused"
+    );
+    const activeOrPausedSession =
+      liveSessions.find((s) => s.ownerUid === this.currentUserId) ??
+      liveSessions[0] ??
+      null;
+
+    let currentSessionGame: Game | null = null;
+    if (
+      activeOrPausedSession &&
+      activeOrPausedSession.ownerUid !== this.currentUserId
+    ) {
+      const shared = this.games.filter(
+        (g) =>
+          g.sessionId === activeOrPausedSession.id &&
+          (g.winner == null || g.pendingNextGame)
+      );
+      currentSessionGame =
+        shared.length > 0 ? shared[shared.length - 1] : null;
+    } else if (this.preferences.currentSessionGameId) {
+      const explicit = this.games.find(
+        (g) => g.id === this.preferences.currentSessionGameId
+      );
+      if (explicit) {
+        currentSessionGame =
+          explicit.winner != null && !explicit.pendingNextGame
+            ? null
+            : explicit;
+      } else if (
+        activeOrPausedSession &&
+        activeOrPausedSession.ownerUid === this.currentUserId
+      ) {
+        const owned = this.games.filter(
+          (g) =>
+            g.sessionId === activeOrPausedSession.id &&
+            (g.winner == null || g.pendingNextGame)
+        );
+        currentSessionGame = owned.length > 0 ? owned[owned.length - 1] : null;
+      }
+    } else if (
+      activeOrPausedSession &&
+      activeOrPausedSession.ownerUid === this.currentUserId
+    ) {
+      const owned = this.games.filter(
+        (g) =>
+          g.sessionId === activeOrPausedSession.id &&
+          (g.winner == null || g.pendingNextGame)
+      );
+      currentSessionGame = owned.length > 0 ? owned[owned.length - 1] : null;
+    }
+
+    let activeQuickGame: Game | null = null;
+    if (this.preferences.quickGameId) {
+      activeQuickGame =
+        this.games.find(
+          (g) =>
+            g.id === this.preferences.quickGameId &&
+            g.sessionId == null &&
+            g.ownerUid === this.currentUserId
+        ) ?? null;
+    }
+    if (!activeQuickGame) {
+      const quickOwned = this.games.filter(
+        (g) =>
+          g.sessionId == null &&
+          g.mode === "quick" &&
+          g.ownerUid === this.currentUserId
+      );
+      activeQuickGame =
+        quickOwned.length > 0 ? quickOwned[quickOwned.length - 1] : null;
+    }
+
+    return {
+      preferences: this.preferences,
+      players: this.players,
+      sessions: this.sessions,
+      games: this.games,
+      activeOrPausedSession,
+      currentSessionGame,
+      activeQuickGame,
+      streamError: this.streamError,
+      pendingGuestMerge: this.pendingGuestMerge,
+    };
+  }
+
+  private emit() {
+    const snap = this.getSnapshot();
+    this.listeners.forEach((fn) => fn(snap));
+  }
+
+  subscribe(listener: (snapshot: TichuRepoSnapshot) => void): () => void {
+    this.listeners.add(listener);
+    listener(this.getSnapshot());
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  clearStreamError(): void {
+    this.streamError = null;
+    this.emit();
+  }
+
+  close(): void {
+    this.unsubs.forEach((u) => u());
+    this.unsubs = [];
+    this.listeners.clear();
+  }
+
+  // ---- Bootstrap & Guest Merge ----
+
+  async initialize(): Promise<void> {
+    if (this.cloudInitialized) return;
+    if (this.cloudInitPromise) return this.cloudInitPromise;
+    this.cloudInitPromise = this.doInitialize().finally(() => {
+      this.cloudInitPromise = null;
+    });
+    return this.cloudInitPromise;
+  }
+
+  private async doInitialize(): Promise<void> {
+    if (this.cloudInitialized) return;
+    const uid = this.requireUserId();
+    const userPath = `users/${uid}`;
+    try {
+      const userDoc = await getDoc(this.userSettingsRef);
+      const localPrefs = preferencesStore.getSnapshot();
+      const { players: localPlayers, sessions: localSessions, games: localGames } =
+        readLocalGuestTables();
+      const nonEmptyGames = localGames.filter(
+        (g) => g.sessionId != null || g.rounds.length > 0
+      );
+      const hasLocalData =
+        localPlayers.length > 0 ||
+        localSessions.length > 0 ||
+        nonEmptyGames.length > 0;
+
+      if (userDoc.exists() && userDoc.data()?.localMigratedAt != null) {
+        if (hasLocalData) {
+          this.pendingGuestMerge = {
+            playerCount: localPlayers.length,
+            sessionCount: localSessions.length,
+            gameCount: nonEmptyGames.length,
+          };
+          this.emit();
+        } else if (localGames.length > 0) {
+          clearLocalGuestTables();
+        }
+        this.cloudInitialized = true;
+        return;
+      }
+
+      const migratedAt = Date.now();
+      const uidTag = uid.slice(0, 6);
+      const idMap = this.buildIdRemap(uidTag, localPlayers, localSessions, localGames);
+
+      if (!userDoc.exists()) {
+        const initPrefs: AppPreferences = hasLocalData
+          ? {
+              ...localPrefs,
+              currentSessionGameId: localPrefs.currentSessionGameId
+                ? idMap[localPrefs.currentSessionGameId] ?? localPrefs.currentSessionGameId
+                : null,
+              quickGameId: localPrefs.quickGameId
+                ? idMap[localPrefs.quickGameId] ?? localPrefs.quickGameId
+                : null,
+            }
+          : localPrefs;
+        const display =
+          this.currentUserDisplayName.trim() ||
+          this.currentUserEmail?.split("@")[0] ||
+          "Player";
+        await setDoc(
+          this.userSettingsRef,
+          userSettingsToCreateMap(
+            uid,
+            display,
+            initPrefs,
+            hasLocalData ? null : migratedAt
+          )
+        );
+      }
+
+      if (hasLocalData) {
+        const remappedPlayers = localPlayers.map((p) => ({
+          ...p,
+          id: idMap[p.id] ?? p.id,
+          ownerUid: uid,
+        }));
+        const playersById: Record<string, Player> = {};
+        remappedPlayers.forEach((p) => {
+          playersById[p.id] = p;
+        });
+
+        const remappedSessions = localSessions.map((s) => {
+          const mappedIds = s.playerIds.map((pid) => idMap[pid] ?? pid);
+          return {
+            ...s,
+            id: idMap[s.id] ?? s.id,
+            playerIds: mappedIds,
+            ownerUid: uid,
+            participantUids: [uid],
+            playerNames: playerNamesFor(mappedIds, playersById),
+          };
+        });
+
+        const remappedGames = localGames.map((g) => {
+          const remapped = this.remapGameIds(g, idMap, uid);
+          return {
+            ...remapped,
+            playerNames: playerNamesFor(gamePlayerIds(remapped), playersById),
+          };
+        });
+
+        const writes: Array<[DocumentReference, Record<string, unknown>]> = [];
+        remappedPlayers.forEach((p) => {
+          writes.push([doc(this.playersCol, p.id), playerToCreateMap(p, uid)]);
+        });
+        remappedSessions.forEach((s) => {
+          writes.push([
+            doc(this.sessionsCol, s.id),
+            sessionToCreateMap(s, uid, [uid]),
+          ]);
+        });
+        remappedGames.forEach((g) => {
+          writes.push([
+            doc(this.gamesCol, g.id),
+            gameToCreateMap(g, uid, [uid]),
+          ]);
+        });
+        await this.commitSetChunks(writes);
+
+        const patch: UpdateData<DocumentData> = {
+          localMigratedAt: migratedAt,
+          updatedAt: serverNowField(),
+        };
+        const mappedCur =
+          localPrefs.currentSessionGameId && idMap[localPrefs.currentSessionGameId];
+        if (mappedCur && isValidDocId(mappedCur)) {
+          patch.currentSessionGameId = mappedCur;
+        }
+        const mappedQuick =
+          localPrefs.quickGameId && idMap[localPrefs.quickGameId];
+        if (mappedQuick && isValidDocId(mappedQuick)) {
+          patch.quickGameId = mappedQuick;
+        }
+        await updateDoc(this.userSettingsRef, patch);
+        clearLocalGuestTables();
+      } else if (userDoc.exists()) {
+        await updateDoc(this.userSettingsRef, {
+          localMigratedAt: migratedAt,
+          updatedAt: serverNowField(),
+        });
+        if (localGames.length > 0) {
+          clearLocalGuestTables();
+        }
+      }
+
+      this.cloudInitialized = true;
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.WRITE, userPath);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async resolvePendingGuestMerge(mergeIntoCloud: boolean): Promise<void> {
+    const uid = this.requireUserId();
+    try {
+      if (mergeIntoCloud) {
+        const {
+          players: localPlayers,
+          sessions: localSessions,
+          games: rawLocalGames,
+        } = readLocalGuestTables();
+        const localGames = rawLocalGames.filter(
+          (g) => g.sessionId != null || g.rounds.length > 0
+        );
+
+        const existingSnap = await getDocs(
+          query(this.sessionsCol, where("participantUids", "array-contains", uid))
+        );
+        const existingSessions = existingSnap.docs
+          .map((d) => sessionFromSnapshot(d))
+          .filter((s): s is Session => s !== null && s.ownerUid === uid);
+        const cloudHasActiveSession = existingSessions.some(
+          (s) => s.status === "active" || s.status === "paused"
+        );
+
+        const idMap: Record<string, string> = {};
+        localPlayers.forEach((p) => {
+          idMap[p.id] = newId("p");
+        });
+        localSessions.forEach((s) => {
+          idMap[s.id] = newId("s");
+        });
+        localGames.forEach((g) => {
+          idMap[g.id] = newId("g");
+        });
+
+        const now = Date.now();
+        const newPlayers = localPlayers.map((p) => ({
+          ...p,
+          id: idMap[p.id],
+          ownerUid: uid,
+        }));
+        const newPlayersById: Record<string, Player> = {};
+        newPlayers.forEach((p) => {
+          newPlayersById[p.id] = p;
+        });
+
+        const newSessions = localSessions.map((s) => {
+          const normalized =
+            cloudHasActiveSession && s.status !== "ended"
+              ? {
+                  ...s,
+                  status: "ended" as const,
+                  endedAt: s.endedAt ?? now,
+                  pauseLog: s.pauseLog.map((e) =>
+                    e.resumedAt == null ? { ...e, resumedAt: now } : e
+                  ),
+                }
+              : s;
+          const mappedIds = s.playerIds.map((pid) => idMap[pid] ?? pid);
+          return {
+            ...normalized,
+            id: idMap[s.id],
+            playerIds: mappedIds,
+            ownerUid: uid,
+            participantUids: [uid],
+            playerNames: playerNamesFor(mappedIds, newPlayersById),
+          };
+        });
+
+        const newGames = localGames.map((g) => {
+          const remapped = this.remapGameIds(g, idMap, uid);
+          return {
+            ...remapped,
+            playerNames: playerNamesFor(
+              gamePlayerIds(remapped),
+              newPlayersById
+            ),
+          };
+        });
+
+        const writes: Array<[DocumentReference, Record<string, unknown>]> = [];
+        newPlayers.forEach((p) =>
+          writes.push([doc(this.playersCol, p.id), playerToCreateMap(p, uid)])
+        );
+        newSessions.forEach((s) =>
+          writes.push([
+            doc(this.sessionsCol, s.id),
+            sessionToCreateMap(s, uid, [uid]),
+          ])
+        );
+        newGames.forEach((g) =>
+          writes.push([doc(this.gamesCol, g.id), gameToCreateMap(g, uid, [uid])])
+        );
+        await this.commitSetChunks(writes);
+      }
+
+      clearLocalGuestTables();
+      this.pendingGuestMerge = null;
+      this.emit();
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  private buildIdRemap(
+    uidTag: string,
+    players: Player[],
+    sessions: Session[],
+    games: Game[]
+  ): Record<string, string> {
+    const map: Record<string, string> = {};
+    players.forEach((p) => {
+      map[p.id] = `${uidTag}_${sanitizeDocId(p.id, "p")}`;
+    });
+    sessions.forEach((s) => {
+      map[s.id] = `${uidTag}_${sanitizeDocId(s.id, "s")}`;
+    });
+    games.forEach((g) => {
+      map[g.id] = `${uidTag}_${sanitizeDocId(g.id, "g")}`;
+    });
+    return map;
+  }
+
+  private remapGameIds(
+    game: Game,
+    idMap: Record<string, string>,
+    ownerUid: string
+  ): Game {
+    const newGameId = idMap[game.id] ?? newId("g");
+    return {
+      ...game,
+      id: newGameId,
+      sessionId: game.sessionId ? idMap[game.sessionId] ?? game.sessionId : null,
+      teams: game.teams.map((t) => t.map((id) => idMap[id] ?? id)),
+      fixedTeam: game.fixedTeam.map((id) => idMap[id] ?? id),
+      pool: game.pool.map((id) => idMap[id] ?? id),
+      nextDealerPlayerId: game.nextDealerPlayerId
+        ? idMap[game.nextDealerPlayerId] ?? game.nextDealerPlayerId
+        : null,
+      rounds: game.rounds.map((r) => ({
+        ...r,
+        gameId: newGameId,
+        sittingOutPlayerId: r.sittingOutPlayerId
+          ? idMap[r.sittingOutPlayerId] ?? r.sittingOutPlayerId
+          : null,
+        dealerPlayerId: r.dealerPlayerId
+          ? idMap[r.dealerPlayerId] ?? r.dealerPlayerId
+          : null,
+      })),
+      ownerUid,
+      participantUids: [ownerUid],
+    };
+  }
+
+  private async commitSetChunks(
+    writes: Array<[DocumentReference, Record<string, unknown>]>
+  ) {
+    for (let i = 0; i < writes.length; i += 400) {
+      const batch = writeBatch(db);
+      writes.slice(i, i + 400).forEach(([ref, data]) => batch.set(ref, data));
+      await batch.commit();
+    }
+  }
+
+  private async commitDeleteChunks(refs: DocumentReference[]) {
+    for (let i = 0; i < refs.length; i += 400) {
+      const batch = writeBatch(db);
+      refs.slice(i, i + 400).forEach((ref) => batch.delete(ref));
+      await batch.commit();
+    }
+  }
+
+  private async commitUpdateChunks(
+    updates: Array<[DocumentReference, UpdateData<DocumentData>]>
+  ) {
+    for (let i = 0; i < updates.length; i += 400) {
+      const batch = writeBatch(db);
+      updates.slice(i, i + 400).forEach(([ref, data]) => batch.update(ref, data));
+      await batch.commit();
+    }
+  }
+
+  // ---- Players & Account Linking ----
+
+  async addPlayer(rawName: string): Promise<Player> {
+    const uid = this.requireUserId();
+    await this.initialize();
+    const name = rawName.trim();
+    if (!name) throw new Error("Player name can't be empty.");
+    if (name.length > 60) {
+      throw new Error("Player name must be 60 characters or less.");
+    }
+
+    const id = newId("p");
+    const player: Player = {
+      id,
+      name,
+      active: true,
+      createdAt: Date.now(),
+      statsResetAt: null,
+      ownerUid: uid,
+      linkedUid: null,
+      linkedLabel: null,
+    };
+    const path = `players/${id}`;
+    try {
+      await setDoc(doc(this.playersCol, id), playerToCreateMap(player, uid));
+      return player;
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.CREATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async renamePlayer(id: string, rawName: string): Promise<void> {
+    const uid = this.requireUserId();
+    const name = rawName.trim();
+    if (!name) throw new Error("Player name can't be empty.");
+    if (name.length > 60) {
+      throw new Error("Player name must be 60 characters or less.");
+    }
+    const path = `players/${id}`;
+    try {
+      const playerDoc = await getDoc(doc(this.playersCol, id));
+      const existing = playerFromSnapshot(playerDoc);
+      if (!existing) throw new Error("Player not found.");
+      if (existing.ownerUid !== uid) {
+        throw new Error(
+          `Only the host who created ${existing.name} can rename them.`
+        );
+      }
+      await updateDoc(doc(this.playersCol, id), {
+        name,
+        updatedAt: serverNowField(),
+      });
+
+      const allPlayersSnap = await getDocs(
+        query(this.playersCol, where("memberUids", "array-contains", uid))
+      );
+      const playersById: Record<string, Player> = {};
+      allPlayersSnap.docs.forEach((d) => {
+        const p = playerFromSnapshot(d);
+        if (p) playersById[p.id] = p;
+      });
+
+      const ownedSessionsSnap = await getDocs(
+        query(this.sessionsCol, where("participantUids", "array-contains", uid))
+      );
+      const ownedSessions = ownedSessionsSnap.docs
+        .map((d) => sessionFromSnapshot(d))
+        .filter(
+          (s): s is Session =>
+            s !== null && s.ownerUid === uid && s.playerIds.includes(id)
+        );
+
+      const ownedGamesSnap = await getDocs(
+        query(this.gamesCol, where("participantUids", "array-contains", uid))
+      );
+      const ownedGames = ownedGamesSnap.docs
+        .map((d) => gameFromSnapshot(d))
+        .filter(
+          (g): g is Game =>
+            g !== null && g.ownerUid === uid && gamePlayerIds(g).includes(id)
+        );
+
+      const updates: Array<[DocumentReference, Record<string, unknown>]> = [];
+      ownedSessions.forEach((s) => {
+        const resolved = playerNamesFor(s.playerIds, playersById, s.playerNames);
+        if (Object.keys(resolved).length > 0 && !mapsEqual(resolved, s.playerNames)) {
+          updates.push([
+            doc(this.sessionsCol, s.id),
+            { playerNames: resolved, updatedAt: serverNowField() },
+          ]);
+        }
+      });
+      ownedGames.forEach((g) => {
+        const resolved = playerNamesFor(
+          gamePlayerIds(g),
+          playersById,
+          g.playerNames
+        );
+        if (Object.keys(resolved).length > 0 && !mapsEqual(resolved, g.playerNames)) {
+          updates.push([
+            doc(this.gamesCol, g.id),
+            { playerNames: resolved, updatedAt: serverNowField() },
+          ]);
+        }
+      });
+      await this.commitUpdateChunks(updates);
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async setPlayerActive(id: string, active: boolean): Promise<void> {
+    const uid = this.requireUserId();
+    const path = `players/${id}`;
+    try {
+      const playerDoc = await getDoc(doc(this.playersCol, id));
+      const existing = playerFromSnapshot(playerDoc);
+      if (!existing) throw new Error("Player not found.");
+      if (existing.ownerUid !== uid) {
+        throw new Error(
+          `Only the host can archive or restore ${existing.name}.`
+        );
+      }
+      await updateDoc(doc(this.playersCol, id), {
+        active,
+        updatedAt: serverNowField(),
+      });
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async resetPlayerStatistics(id: string): Promise<void> {
+    const uid = this.requireUserId();
+    const path = `players/${id}`;
+    try {
+      const playerDoc = await getDoc(doc(this.playersCol, id));
+      const existing = playerFromSnapshot(playerDoc);
+      if (!existing) throw new Error("Player not found.");
+      if (existing.ownerUid !== uid) {
+        throw new Error(
+          `Only the host can reset ${existing.name}'s statistics.`
+        );
+      }
+      await updateDoc(doc(this.playersCol, id), {
+        statsResetAt: Date.now(),
+        updatedAt: serverNowField(),
+      });
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async deleteArchivedPlayer(id: string): Promise<void> {
+    const uid = this.requireUserId();
+    const path = `players/${id}`;
+    try {
+      const playerDoc = await getDoc(doc(this.playersCol, id));
+      const existing = playerFromSnapshot(playerDoc);
+      if (!existing) throw new Error("Player not found.");
+      if (existing.ownerUid !== uid) {
+        throw new Error(
+          `Only the host can permanently delete ${existing.name}.`
+        );
+      }
+      if (existing.active) {
+        throw new Error("Archive this player before deleting them permanently.");
+      }
+      const sessionsSnap = await getDocs(
+        query(this.sessionsCol, where("participantUids", "array-contains", uid))
+      );
+      const activeSessions = sessionsSnap.docs
+        .map((d) => sessionFromSnapshot(d))
+        .filter(
+          (s): s is Session =>
+            s !== null && (s.status === "active" || s.status === "paused")
+        );
+      if (activeSessions.some((s) => s.playerIds.includes(id))) {
+        throw new Error(
+          `End the active session before deleting ${existing.name}.`
+        );
+      }
+      await deleteDoc(doc(this.playersCol, id));
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.DELETE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async createPlayerInvite(playerId: string): Promise<PlayerInvite> {
+    let path = "playerInvites";
+    try {
+      const uid = this.requireUserId();
+      const playerDoc = await getDoc(doc(this.playersCol, playerId));
+      const player = playerFromSnapshot(playerDoc);
+      if (!player) throw new Error("Player not found.");
+      if (player.ownerUid !== uid) {
+        throw new Error(
+          `Only the host who created ${player.name} can share a link code.`
+        );
+      }
+      if (player.linkedUid) {
+        throw new Error(`${player.name} is already linked to a user account.`);
+      }
+
+      const ownedSessionsSnap = await getDocs(
+        query(this.sessionsCol, where("participantUids", "array-contains", uid))
+      );
+      const ownedSessions = ownedSessionsSnap.docs
+        .map((d) => sessionFromSnapshot(d))
+        .filter(
+          (s): s is Session =>
+            s !== null && s.ownerUid === uid && s.playerIds.includes(playerId)
+        );
+
+      const ownedGamesSnap = await getDocs(
+        query(this.gamesCol, where("participantUids", "array-contains", uid))
+      );
+      const ownedGames = ownedGamesSnap.docs
+        .map((d) => gameFromSnapshot(d))
+        .filter(
+          (g): g is Game =>
+            g !== null &&
+            g.ownerUid === uid &&
+            gamePlayerIds(g).includes(playerId)
+        );
+
+      const allPlayersSnap = await getDocs(
+        query(this.playersCol, where("memberUids", "array-contains", uid))
+      );
+      const playersById: Record<string, Player> = {};
+      allPlayersSnap.docs.forEach((d) => {
+        const p = playerFromSnapshot(d);
+        if (p) playersById[p.id] = p;
+      });
+
+      const backfills: Array<[DocumentReference, Record<string, unknown>]> = [];
+      ownedSessions.forEach((s) => {
+        const resolved = playerNamesFor(s.playerIds, playersById, s.playerNames);
+        if (Object.keys(resolved).length > 0 && !mapsEqual(resolved, s.playerNames)) {
+          backfills.push([
+            doc(this.sessionsCol, s.id),
+            { playerNames: resolved, updatedAt: serverNowField() },
+          ]);
+        }
+      });
+      ownedGames.forEach((g) => {
+        const resolved = playerNamesFor(
+          gamePlayerIds(g),
+          playersById,
+          g.playerNames
+        );
+        if (Object.keys(resolved).length > 0 && !mapsEqual(resolved, g.playerNames)) {
+          backfills.push([
+            doc(this.gamesCol, g.id),
+            { playerNames: resolved, updatedAt: serverNowField() },
+          ]);
+        }
+      });
+      await this.commitUpdateChunks(backfills);
+
+      const code = newInviteCode();
+      path = `playerInvites/${code}`;
+      const invite: PlayerInvite = {
+        code,
+        ownerUid: uid,
+        playerId,
+        playerName: player.name,
+        sessionIds: ownedSessions.map((s) => s.id).slice(0, 500),
+        gameIds: ownedGames.map((g) => g.id).slice(0, 1000),
+        status: "pending",
+        expiresAtMs: Date.now() + 7 * 24 * 60 * 60 * 1000,
+        claimedByUid: null,
+      };
+      await setDoc(doc(this.invitesCol, code), playerInviteToCreateMap(invite));
+      return invite;
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.CREATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async claimPlayerInvite(rawCode: string): Promise<string> {
+    const code = rawCode.trim().toUpperCase();
+    let path = `playerInvites/${code}`;
+    try {
+      const uid = this.requireUserId();
+      if (!isValidDocId(code)) {
+        throw new Error("Enter a valid invite code (letters & numbers).");
+      }
+
+      const inviteDoc = await getDoc(doc(this.invitesCol, code));
+      const invite = playerInviteFromSnapshot(inviteDoc);
+      if (!invite) {
+        throw new Error(`Invite code '${code}' was not found.`);
+      }
+      if (invite.status !== "pending") {
+        throw new Error("This invite code has already been used or revoked.");
+      }
+      if (invite.expiresAtMs <= Date.now()) {
+        throw new Error("This invite code has expired.");
+      }
+      if (invite.ownerUid === uid) {
+        throw new Error(
+          `You already manage ${invite.playerName} on this account.`
+        );
+      }
+
+      const label = (
+        this.currentUserDisplayName.trim() ||
+        this.currentUserEmail?.split("@")[0] ||
+        "Linked player"
+      ).slice(0, 80);
+
+      const batch = writeBatch(db);
+      batch.update(doc(this.playersCol, invite.playerId), {
+        linkedUid: uid,
+        linkedLabel: label,
+        memberUids: Array.from(new Set([invite.ownerUid, uid])),
+        lastClaimCode: code,
+        updatedAt: serverNowField(),
+      });
+      batch.update(doc(this.invitesCol, code), {
+        status: "claimed",
+        claimedByUid: uid,
+        updatedAt: serverNowField(),
+      });
+      path = `players/${invite.playerId}`;
+      await batch.commit();
+
+      const backfillRefs: DocumentReference[] = [
+        ...invite.sessionIds.map((id) => doc(this.sessionsCol, id)),
+        ...invite.gameIds.map((id) => doc(this.gamesCol, id)),
+      ];
+      for (let i = 0; i < backfillRefs.length; i += 400) {
+        const b = writeBatch(db);
+        backfillRefs.slice(i, i + 400).forEach((ref) => {
+          b.update(ref, {
+            participantUids: arrayUnion(uid),
+            lastLinkedPlayerId: invite.playerId,
+            updatedAt: serverNowField(),
+          });
+        });
+        await b.commit();
+      }
+
+      return invite.playerName;
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.WRITE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async linkSelfToPlayer(playerId: string): Promise<void> {
+    const path = `players/${playerId}`;
+    try {
+      const uid = this.requireUserId();
+      const playerDoc = await getDoc(doc(this.playersCol, playerId));
+      const player = playerFromSnapshot(playerDoc);
+      if (!player) throw new Error("Player not found.");
+      if (player.ownerUid !== uid) {
+        throw new Error(
+          `Only the host who created ${player.name} can link their account here.`
+        );
+      }
+      if (player.linkedUid === uid) return;
+      if (player.linkedUid != null) {
+        throw new Error(
+          `${player.name} is already linked to another user account.`
+        );
+      }
+
+      const existingSnap = await getDocs(
+        query(this.playersCol, where("memberUids", "array-contains", uid))
+      );
+      const existingSelf = existingSnap.docs
+        .map((d) => playerFromSnapshot(d))
+        .find(
+          (p): p is Player =>
+            p !== null &&
+            p.ownerUid === uid &&
+            p.linkedUid === uid &&
+            p.id !== playerId
+        );
+      if (existingSelf) {
+        throw new Error(
+          `Your account is already linked to ${existingSelf.name}. Unlink ${existingSelf.name} first.`
+        );
+      }
+
+      const label = (
+        this.currentUserDisplayName.trim() ||
+        this.currentUserEmail?.split("@")[0] ||
+        "You"
+      ).slice(0, 80);
+
+      await updateDoc(doc(this.playersCol, playerId), {
+        linkedUid: uid,
+        linkedLabel: label,
+        memberUids: [uid],
+        updatedAt: serverNowField(),
+      });
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async unlinkPlayer(playerId: string): Promise<void> {
+    const path = `players/${playerId}`;
+    try {
+      const uid = this.requireUserId();
+      const playerDoc = await getDoc(doc(this.playersCol, playerId));
+      const player = playerFromSnapshot(playerDoc);
+      if (!player) throw new Error("Player not found.");
+      const previousLinkedUid = player.linkedUid;
+      if (!previousLinkedUid) return;
+      if (player.ownerUid !== uid && previousLinkedUid !== uid) {
+        throw new Error(
+          `You don't have permission to unlink ${player.name}.`
+        );
+      }
+
+      await updateDoc(doc(this.playersCol, playerId), {
+        linkedUid: deleteField(),
+        linkedLabel: deleteField(),
+        memberUids: [player.ownerUid],
+        updatedAt: serverNowField(),
+      });
+
+      if (player.ownerUid === uid && previousLinkedUid !== uid) {
+        const allPlayersSnap = await getDocs(
+          query(this.playersCol, where("memberUids", "array-contains", uid))
+        );
+        const playersById: Record<string, Player> = {};
+        allPlayersSnap.docs.forEach((d) => {
+          const p = playerFromSnapshot(d);
+          if (p) playersById[p.id] = p;
+        });
+
+        const ownedSessionsSnap = await getDocs(
+          query(this.sessionsCol, where("participantUids", "array-contains", uid))
+        );
+        const ownedSessions = ownedSessionsSnap.docs
+          .map((d) => sessionFromSnapshot(d))
+          .filter(
+            (s): s is Session =>
+              s !== null &&
+              s.ownerUid === uid &&
+              s.participantUids.includes(previousLinkedUid)
+          );
+
+        const ownedGamesSnap = await getDocs(
+          query(this.gamesCol, where("participantUids", "array-contains", uid))
+        );
+        const ownedGames = ownedGamesSnap.docs
+          .map((d) => gameFromSnapshot(d))
+          .filter(
+            (g): g is Game =>
+              g !== null &&
+              g.ownerUid === uid &&
+              g.participantUids.includes(previousLinkedUid)
+          );
+
+        const updates: Array<[DocumentReference, Record<string, unknown>]> = [];
+        ownedSessions.forEach((s) => {
+          const updatedParticipants = participantUidsFor(
+            uid,
+            s.playerIds,
+            playersById
+          );
+          updates.push([
+            doc(this.sessionsCol, s.id),
+            {
+              participantUids: updatedParticipants,
+              updatedAt: serverNowField(),
+            },
+          ]);
+        });
+        ownedGames.forEach((g) => {
+          const updatedParticipants = participantUidsFor(
+            uid,
+            gamePlayerIds(g),
+            playersById
+          );
+          updates.push([
+            doc(this.gamesCol, g.id),
+            {
+              participantUids: updatedParticipants,
+              updatedAt: serverNowField(),
+            },
+          ]);
+        });
+        await this.commitUpdateChunks(updates);
+      }
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  // ---- Sessions ----
+
+  async startSession(
+    playerIds: string[],
+    lineup: Lineup
+  ): Promise<[Session, Game]> {
+    const uid = this.requireUserId();
+    await this.initialize();
+    const path = "sessions";
+    try {
+      const existingSnap = await getDocs(
+        query(this.sessionsCol, where("participantUids", "array-contains", uid))
+      );
+      const existingSessions = existingSnap.docs
+        .map((d) => sessionFromSnapshot(d))
+        .filter((s): s is Session => s !== null && s.ownerUid === uid);
+      if (
+        existingSessions.some(
+          (s) => s.status === "active" || s.status === "paused"
+        )
+      ) {
+        throw new Error(
+          "A session is already active or paused. End it before starting a new one."
+        );
+      }
+      if (
+        playerIds.length < 4 ||
+        playerIds.length > 6 ||
+        new Set(playerIds).size !== playerIds.length
+      ) {
+        throw new Error("Sessions need 4, 5 or 6 distinct players.");
+      }
+      if (!isValidLineupFor(playerIds, lineup)) {
+        throw new Error("Selected lineup does not match the chosen players.");
+      }
+
+      const playersSnap = await getDocs(
+        query(this.playersCol, where("memberUids", "array-contains", uid))
+      );
+      const playersById: Record<string, Player> = {};
+      playersSnap.docs.forEach((d) => {
+        const p = playerFromSnapshot(d);
+        if (p) playersById[p.id] = p;
+      });
+      const participantUids = participantUidsFor(uid, playerIds, playersById);
+      const playerNames = playerNamesFor(playerIds, playersById);
+
+      const sessionId = newId("s");
+      const session: Session = {
+        id: sessionId,
+        status: "active",
+        playerIds,
+        nextPoolStart: 0,
+        pauseLog: [],
+        startedAt: Date.now(),
+        endedAt: null,
+        ownerUid: uid,
+        participantUids,
+        playerNames,
+      };
+      await setDoc(
+        doc(this.sessionsCol, sessionId),
+        sessionToCreateMap(session, uid, participantUids)
+      );
+
+      const game = await this.startNewGameInSession(sessionId, lineup);
+      return [session, game];
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.CREATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async pauseSession(sessionId: string): Promise<void> {
+    const uid = this.requireUserId();
+    const path = `sessions/${sessionId}`;
+    try {
+      const session = sessionFromSnapshot(
+        await getDoc(doc(this.sessionsCol, sessionId))
+      );
+      if (!session) throw new Error("Session not found.");
+      if (session.ownerUid !== uid) {
+        throw new Error("Only the session host can pause this session.");
+      }
+      if (session.status !== "active") {
+        throw new Error("Only an active session can be paused.");
+      }
+      const updatedLog = [
+        ...session.pauseLog,
+        { pausedAt: Date.now(), resumedAt: null },
+      ];
+      await updateDoc(doc(this.sessionsCol, sessionId), {
+        status: "paused",
+        pauseLog: pauseLogToMaps(updatedLog),
+        updatedAt: serverNowField(),
+      });
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async resumeSession(sessionId: string): Promise<void> {
+    const uid = this.requireUserId();
+    const path = `sessions/${sessionId}`;
+    try {
+      const session = sessionFromSnapshot(
+        await getDoc(doc(this.sessionsCol, sessionId))
+      );
+      if (!session) throw new Error("Session not found.");
+      if (session.ownerUid !== uid) {
+        throw new Error("Only the session host can resume this session.");
+      }
+      if (session.status !== "paused") {
+        throw new Error("Only a paused session can be resumed.");
+      }
+      const now = Date.now();
+      let closed = false;
+      const updatedLog = session.pauseLog.map((entry) => {
+        if (!closed && entry.resumedAt == null) {
+          closed = true;
+          return { ...entry, resumedAt: now };
+        }
+        return entry;
+      });
+      await updateDoc(doc(this.sessionsCol, sessionId), {
+        status: "active",
+        pauseLog: pauseLogToMaps(updatedLog),
+        updatedAt: serverNowField(),
+      });
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async endSession(sessionId: string): Promise<void> {
+    const uid = this.requireUserId();
+    const path = `sessions/${sessionId}`;
+    try {
+      const userDoc = await getDoc(this.userSettingsRef);
+      const currentId = preferencesFromSnapshot(userDoc).currentSessionGameId;
+      const session = sessionFromSnapshot(
+        await getDoc(doc(this.sessionsCol, sessionId))
+      );
+      if (!session) throw new Error("Session not found.");
+      if (session.ownerUid !== uid) {
+        throw new Error("Only the session host can end this session.");
+      }
+
+      if (currentId) {
+        const currentGame = gameFromSnapshot(
+          await getDoc(doc(this.gamesCol, currentId))
+        );
+        if (
+          currentGame &&
+          currentGame.sessionId === sessionId &&
+          currentGame.winner == null
+        ) {
+          await deleteDoc(doc(this.gamesCol, currentGame.id));
+        }
+      }
+
+      const now = Date.now();
+      const closedLog = session.pauseLog.map((entry) =>
+        entry.resumedAt == null ? { ...entry, resumedAt: now } : entry
+      );
+      await updateDoc(doc(this.sessionsCol, sessionId), {
+        status: "ended",
+        endedAtMs: now,
+        pauseLog: pauseLogToMaps(closedLog),
+        updatedAt: serverNowField(),
+      });
+      if (currentId) {
+        await updateDoc(this.userSettingsRef, {
+          currentSessionGameId: deleteField(),
+          updatedAt: serverNowField(),
+        });
+      }
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async startNewGameInSession(
+    sessionId: string,
+    requestedLineup?: Lineup | null
+  ): Promise<Game> {
+    const uid = this.requireUserId();
+    await this.initialize();
+    let path = `sessions/${sessionId}`;
+    try {
+      const userDoc = await getDoc(this.userSettingsRef);
+      const prefs = preferencesFromSnapshot(
+        userDoc,
+        preferencesStore.getSnapshot()
+      );
+      let session = sessionFromSnapshot(
+        await getDoc(doc(this.sessionsCol, sessionId))
+      );
+      if (!session) throw new Error("Session not found.");
+      if (session.ownerUid !== uid) {
+        throw new Error(
+          "Only the session host can start games in this session."
+        );
+      }
+
+      const playersSnap = await getDocs(
+        query(this.playersCol, where("memberUids", "array-contains", uid))
+      );
+      const playersById: Record<string, Player> = {};
+      playersSnap.docs.forEach((d) => {
+        const p = playerFromSnapshot(d);
+        if (p) playersById[p.id] = p;
+      });
+      const participantUids = participantUidsFor(
+        uid,
+        session.playerIds,
+        playersById
+      );
+
+      const sessionUpdates: UpdateData<DocumentData> = {};
+      if (session.status === "paused") {
+        const now = Date.now();
+        const resumedLog = session.pauseLog.map((e) =>
+          e.resumedAt == null ? { ...e, resumedAt: now } : e
+        );
+        session = { ...session, status: "active", pauseLog: resumedLog };
+        sessionUpdates.status = "active";
+        sessionUpdates.pauseLog = pauseLogToMaps(resumedLog);
+      }
+      if (session.status !== "active") {
+        throw new Error("This session cannot start a new game.");
+      }
+
+      const allGamesSnap = await getDocs(
+        query(this.gamesCol, where("participantUids", "array-contains", uid))
+      );
+      const sessionGames = allGamesSnap.docs
+        .map((d) => gameFromSnapshot(d))
+        .filter((g): g is Game => g !== null && g.sessionId === sessionId);
+      const current = prefs.currentSessionGameId
+        ? sessionGames.find((g) => g.id === prefs.currentSessionGameId)
+        : null;
+      if (current && !current.pendingNextGame && current.winner == null) {
+        throw new Error("A game is already in progress for this session.");
+      }
+
+      let finalLineup =
+        requestedLineup ?? previewLineupForSession(session, sessionGames);
+      if (!isValidLineupFor(session.playerIds, finalLineup)) {
+        throw new Error("That lineup doesn't match this session's players.");
+      }
+
+      if (finalLineup.mode === "rotation") {
+        finalLineup = finalizeRotationLineupForStart(
+          finalLineup,
+          session.nextPoolStart
+        );
+        const nextPool = (((session.nextPoolStart % 3) + 3) + 1) % 3;
+        session = { ...session, nextPoolStart: nextPool };
+        sessionUpdates.nextPoolStart = nextPool;
+      }
+
+      const sessionPlayerNames = playerNamesFor(
+        session.playerIds,
+        playersById,
+        session.playerNames
+      );
+      if (!arraysEqual(participantUids, session.participantUids)) {
+        sessionUpdates.participantUids = participantUids;
+      }
+      if (
+        Object.keys(sessionPlayerNames).length > 0 &&
+        !mapsEqual(sessionPlayerNames, session.playerNames)
+      ) {
+        sessionUpdates.playerNames = sessionPlayerNames;
+      }
+      if (Object.keys(sessionUpdates).length > 0) {
+        sessionUpdates.updatedAt = serverNowField();
+        await updateDoc(doc(this.sessionsCol, sessionId), sessionUpdates);
+      }
+
+      const firstRest =
+        finalLineup.mode === "threeTeams"
+          ? selectFirstRestingTeam(
+              finalLineup.teams,
+              session.playerIds,
+              sessionGames
+            )
+          : null;
+
+      const gameId = newId("g");
+      let newGame: Game = {
+        id: gameId,
+        sessionId,
+        mode: finalLineup.mode,
+        teams:
+          finalLineup.mode === "fixed" || finalLineup.mode === "threeTeams"
+            ? finalLineup.teams
+            : [],
+        fixedTeam: finalLineup.mode === "rotation" ? finalLineup.fixedTeam : [],
+        pool: finalLineup.mode === "rotation" ? finalLineup.pool : [],
+        firstRestingTeam: firstRest,
+        winThreshold: prefs.winThreshold,
+        teamAName: "Team A",
+        teamBName: "Team B",
+        winner: null,
+        pendingNextGame: false,
+        finalScores: null,
+        nextDealerPlayerId: null,
+        startedAt: Date.now(),
+        endedAt: null,
+        rounds: [],
+        ownerUid: uid,
+        participantUids,
+        playerNames: sessionPlayerNames,
+      };
+
+      const dealer = pickDealerForRound(
+        newGame,
+        getRoundLineup(newGame, 1),
+        lastRecordedDealer(sessionGames),
+        sessionDealCounts(session, sessionGames),
+        sessionDealerHistory(sessionGames)
+      );
+      newGame = { ...newGame, nextDealerPlayerId: dealer };
+
+      path = `games/${gameId}`;
+      await setDoc(
+        doc(this.gamesCol, gameId),
+        gameToCreateMap(newGame, uid, participantUids)
+      );
+      await updateDoc(this.userSettingsRef, {
+        currentSessionGameId: gameId,
+        updatedAt: serverNowField(),
+      });
+      return newGame;
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.WRITE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async finishSessionGame(
+    gameId: string,
+    winner: string,
+    finalScores: FinalScores,
+    clearCurrentIfNotThreeTeam: boolean = true
+  ): Promise<Game> {
+    const uid = this.requireUserId();
+    const path = `games/${gameId}`;
+    try {
+      const game = gameFromSnapshot(await getDoc(doc(this.gamesCol, gameId)));
+      if (!game) throw new Error("Game not found.");
+      if (game.ownerUid !== uid) {
+        throw new Error("Only the session host can finish this game.");
+      }
+      const isThreeTeam = game.mode === "threeTeams";
+      const endedAt = Date.now();
+      const finalWinner = winner.trim() || "tie";
+      const next: Game = {
+        ...game,
+        winner: finalWinner,
+        finalScores,
+        endedAt,
+        pendingNextGame: isThreeTeam,
+      };
+      await updateDoc(doc(this.gamesCol, gameId), {
+        winner: finalWinner,
+        finalScores: finalScoresToMap(finalScores),
+        endedAtMs: endedAt,
+        pendingNextGame: isThreeTeam,
+        updatedAt: serverNowField(),
+      });
+
+      const currentSessionGameId = preferencesFromSnapshot(
+        await getDoc(this.userSettingsRef)
+      ).currentSessionGameId;
+      if (
+        clearCurrentIfNotThreeTeam &&
+        !next.pendingNextGame &&
+        currentSessionGameId === gameId
+      ) {
+        await updateDoc(this.userSettingsRef, {
+          currentSessionGameId: deleteField(),
+          updatedAt: serverNowField(),
+        });
+      }
+      return next;
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async deleteGame(gameId: string): Promise<void> {
+    const uid = this.requireUserId();
+    const path = `games/${gameId}`;
+    try {
+      const game = gameFromSnapshot(await getDoc(doc(this.gamesCol, gameId)));
+      if (!game) throw new Error("Game not found.");
+      if (game.ownerUid !== uid) {
+        throw new Error("Only the host can delete this game.");
+      }
+      const currentId = preferencesFromSnapshot(
+        await getDoc(this.userSettingsRef)
+      ).currentSessionGameId;
+      await deleteDoc(doc(this.gamesCol, gameId));
+      if (currentId === gameId) {
+        await updateDoc(this.userSettingsRef, {
+          currentSessionGameId: deleteField(),
+          updatedAt: serverNowField(),
+        });
+      }
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.DELETE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async deleteSession(sessionId: string): Promise<void> {
+    const uid = this.requireUserId();
+    const path = `sessions/${sessionId}`;
+    try {
+      const session = sessionFromSnapshot(
+        await getDoc(doc(this.sessionsCol, sessionId))
+      );
+      if (!session) throw new Error("Session not found.");
+      if (session.ownerUid !== uid) {
+        throw new Error("Only the host can delete this session.");
+      }
+      const currentId = preferencesFromSnapshot(
+        await getDoc(this.userSettingsRef)
+      ).currentSessionGameId;
+      const gamesSnap = await getDocs(
+        query(this.gamesCol, where("participantUids", "array-contains", uid))
+      );
+      const sessionGames = gamesSnap.docs
+        .map((d) => gameFromSnapshot(d))
+        .filter(
+          (g): g is Game =>
+            g !== null && g.sessionId === sessionId && g.ownerUid === uid
+        );
+      const clearsCurrent = sessionGames.some((g) => g.id === currentId);
+
+      await this.commitDeleteChunks([
+        ...sessionGames.map((g) => doc(this.gamesCol, g.id)),
+        doc(this.sessionsCol, sessionId),
+      ]);
+      if (clearsCurrent) {
+        await updateDoc(this.userSettingsRef, {
+          currentSessionGameId: deleteField(),
+          updatedAt: serverNowField(),
+        });
+      }
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.DELETE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  // ---- Scoring ----
+
+  async ensureQuickGame(): Promise<Game> {
+    const uid = this.requireUserId();
+    await this.initialize();
+    let path = "games";
+    try {
+      const userDoc = await getDoc(this.userSettingsRef);
+      const prefs = preferencesFromSnapshot(
+        userDoc,
+        preferencesStore.getSnapshot()
+      );
+      if (prefs.quickGameId) {
+        const found = gameFromSnapshot(
+          await getDoc(doc(this.gamesCol, prefs.quickGameId))
+        );
+        if (found && found.sessionId == null && found.ownerUid === uid) {
+          return found;
+        }
+      }
+      const ownedGamesSnap = await getDocs(
+        query(this.gamesCol, where("participantUids", "array-contains", uid))
+      );
+      const quickOwned = ownedGamesSnap.docs
+        .map((d) => gameFromSnapshot(d))
+        .filter(
+          (g): g is Game =>
+            g !== null &&
+            g.sessionId == null &&
+            g.mode === "quick" &&
+            g.ownerUid === uid
+        );
+      const fallback =
+        quickOwned.length > 0 ? quickOwned[quickOwned.length - 1] : null;
+      if (fallback) {
+        await updateDoc(this.userSettingsRef, {
+          quickGameId: fallback.id,
+          updatedAt: serverNowField(),
+        });
+        return fallback;
+      }
+
+      const gameId = newId("q");
+      path = `games/${gameId}`;
+      const created: Game = {
+        id: gameId,
+        sessionId: null,
+        mode: "quick",
+        teams: [],
+        fixedTeam: [],
+        pool: [],
+        firstRestingTeam: null,
+        winThreshold: prefs.winThreshold,
+        teamAName: prefs.quickTeamAName.trim() || "Team A",
+        teamBName: prefs.quickTeamBName.trim() || "Team B",
+        winner: null,
+        pendingNextGame: false,
+        finalScores: null,
+        nextDealerPlayerId: null,
+        startedAt: Date.now(),
+        endedAt: null,
+        rounds: [],
+        ownerUid: uid,
+        participantUids: [uid],
+        playerNames: {},
+      };
+      await setDoc(
+        doc(this.gamesCol, gameId),
+        gameToCreateMap(created, uid, [uid])
+      );
+      await updateDoc(this.userSettingsRef, {
+        quickGameId: gameId,
+        updatedAt: serverNowField(),
+      });
+      return created;
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.WRITE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async updateQuickTeamName(
+    isTeamA: boolean,
+    rawName: string
+  ): Promise<void> {
+    const trimmed = rawName.trim().slice(0, 60);
+    if (!trimmed) return;
+    const uid = this.requireUserId();
+    const key = isTeamA ? "quickTeamAName" : "quickTeamBName";
+    const gameField = isTeamA ? "teamAName" : "teamBName";
+    try {
+      preferencesStore.setQuickTeamName(isTeamA, trimmed);
+      const quick = await this.ensureQuickGame();
+      await updateDoc(this.userSettingsRef, {
+        [key]: trimmed,
+        updatedAt: serverNowField(),
+      });
+      if (quick.ownerUid === uid) {
+        await updateDoc(doc(this.gamesCol, quick.id), {
+          [gameField]: trimmed,
+          updatedAt: serverNowField(),
+        });
+      }
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async recordRound(
+    gameId: string,
+    draft: ScoreboardDraft,
+    threshold: number
+  ): Promise<Game> {
+    const uid = this.requireUserId();
+    const path = `games/${gameId}`;
+    try {
+      const game = gameFromSnapshot(await getDoc(doc(this.gamesCol, gameId)));
+      if (!game) throw new Error("Game not found.");
+      if (game.ownerUid !== uid) {
+        throw new Error("Only the host can record rounds in this game.");
+      }
+      const nextRoundNumber = game.rounds.length + 1;
+      let updatedGame = game;
+      let roundRecord: RoundRecord;
+
+      const modOf = (call: TichuCall) => TICHU_CALL_META[call].mod;
+
+      if (game.mode === "threeTeams") {
+        const lineup = getRoundLineup(game, nextRoundNumber);
+        const prevScores =
+          game.rounds.length > 0
+            ? game.rounds[game.rounds.length - 1].scores
+            : [0, 0, 0];
+        const nextScores = applyRoundToThreeTeamTotals(
+          prevScores,
+          lineup.activeIndices,
+          draft
+        );
+        const mods = [0, 0, 0];
+        const doubles = [false, false, false];
+        if (lineup.activeIndices.length >= 2) {
+          mods[lineup.activeIndices[0]] = modOf(draft.teamA.tichuCall);
+          mods[lineup.activeIndices[1]] = modOf(draft.teamB.tichuCall);
+          doubles[lineup.activeIndices[0]] = draft.teamA.doubleWin;
+          doubles[lineup.activeIndices[1]] = draft.teamB.doubleWin;
+        }
+        roundRecord = {
+          gameId: game.id,
+          roundNumber: nextRoundNumber,
+          scores: nextScores,
+          activeTeams: lineup.activeIndices,
+          tichuMods: mods,
+          doubleWins: doubles,
+          sittingOutPlayerId: null,
+          dealerPlayerId: game.nextDealerPlayerId,
+        };
+        const newRounds = [...game.rounds, roundRecord];
+        const winner = evaluateThreeTeamWinner(nextScores, threshold);
+        updatedGame = winner
+          ? {
+              ...game,
+              rounds: newRounds,
+              winner,
+              pendingNextGame: true,
+              endedAt: Date.now(),
+              finalScores: {
+                teamA: nextScores[0],
+                teamB: nextScores[1],
+                teamC: nextScores[2],
+              },
+            }
+          : { ...game, rounds: newRounds };
+      } else {
+        const prevScores =
+          game.rounds.length > 0
+            ? game.rounds[game.rounds.length - 1].scores
+            : [0, 0];
+        const nextScores = applyRoundToTwoTeamTotals(prevScores, draft);
+        const sittingOut = game.sessionId
+          ? getRoundLineup(game, nextRoundNumber).sittingOutPlayerId
+          : null;
+        roundRecord = {
+          gameId: game.id,
+          roundNumber: nextRoundNumber,
+          scores: nextScores,
+          activeTeams: [0, 1],
+          tichuMods: [
+            modOf(draft.teamA.tichuCall),
+            modOf(draft.teamB.tichuCall),
+          ],
+          doubleWins: [draft.teamA.doubleWin, draft.teamB.doubleWin],
+          sittingOutPlayerId: sittingOut,
+          dealerPlayerId: game.sessionId ? game.nextDealerPlayerId : null,
+        };
+        updatedGame = { ...game, rounds: [...game.rounds, roundRecord] };
+      }
+
+      if (game.sessionId) {
+        const session = sessionFromSnapshot(
+          await getDoc(doc(this.sessionsCol, game.sessionId))
+        );
+        if (session) {
+          const allGamesSnap = await getDocs(
+            query(
+              this.gamesCol,
+              where("participantUids", "array-contains", uid)
+            )
+          );
+          const sessionGames = allGamesSnap.docs
+            .map((d) => gameFromSnapshot(d))
+            .filter(
+              (g): g is Game => g !== null && g.sessionId === session.id
+            )
+            .map((g) => (g.id === updatedGame.id ? updatedGame : g));
+          const counts = sessionDealCounts(session, sessionGames);
+          const history = sessionDealerHistory(sessionGames);
+          const upcomingDealer = pickDealerForRound(
+            updatedGame,
+            getRoundLineup(updatedGame, nextRoundNumber + 1),
+            roundRecord.dealerPlayerId,
+            counts,
+            history
+          );
+          updatedGame = { ...updatedGame, nextDealerPlayerId: upcomingDealer };
+        }
+      }
+
+      const updateMap: UpdateData<DocumentData> = {
+        rounds: roundsToMaps(updatedGame.rounds),
+        updatedAt: serverNowField(),
+      };
+      if (updatedGame.nextDealerPlayerId) {
+        updateMap.nextDealerPlayerId = updatedGame.nextDealerPlayerId;
+      }
+      if (updatedGame.winner && updatedGame.finalScores) {
+        updateMap.winner = updatedGame.winner;
+        updateMap.finalScores = finalScoresToMap(updatedGame.finalScores);
+        updateMap.pendingNextGame = updatedGame.pendingNextGame;
+        updateMap.endedAtMs = updatedGame.endedAt ?? Date.now();
+      }
+      await updateDoc(doc(this.gamesCol, game.id), updateMap);
+      return updatedGame;
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async undoLastRound(gameId: string): Promise<Game> {
+    const uid = this.requireUserId();
+    const path = `games/${gameId}`;
+    try {
+      const game = gameFromSnapshot(await getDoc(doc(this.gamesCol, gameId)));
+      if (!game) throw new Error("Game not found.");
+      if (game.ownerUid !== uid) {
+        throw new Error("Only the host can undo rounds in this game.");
+      }
+      if (game.rounds.length === 0) return game;
+      const popped = game.rounds[game.rounds.length - 1];
+      const remaining = game.rounds.slice(0, -1);
+
+      const updateMap: UpdateData<DocumentData> = {
+        rounds: roundsToMaps(remaining),
+        updatedAt: serverNowField(),
+      };
+      let updated: Game = { ...game, rounds: remaining };
+      if (game.mode === "threeTeams" && game.winner != null) {
+        updateMap.winner = deleteField();
+        updateMap.finalScores = deleteField();
+        updateMap.endedAtMs = deleteField();
+        updateMap.pendingNextGame = false;
+        updated = {
+          ...updated,
+          winner: null,
+          finalScores: null,
+          endedAt: null,
+          pendingNextGame: false,
+        };
+      }
+      if (popped.dealerPlayerId) {
+        updateMap.nextDealerPlayerId = popped.dealerPlayerId;
+        updated = { ...updated, nextDealerPlayerId: popped.dealerPlayerId };
+      }
+      await updateDoc(doc(this.gamesCol, gameId), updateMap);
+      return updated;
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async resetGameRounds(
+    gameId: string,
+    firstDealerId?: string | null
+  ): Promise<Game> {
+    const uid = this.requireUserId();
+    const path = `games/${gameId}`;
+    try {
+      const game = gameFromSnapshot(await getDoc(doc(this.gamesCol, gameId)));
+      if (!game) throw new Error("Game not found.");
+      if (game.ownerUid !== uid) {
+        throw new Error("Only the host can reset this game.");
+      }
+      const dealer =
+        firstDealerId ??
+        game.rounds[0]?.dealerPlayerId ??
+        game.nextDealerPlayerId ??
+        null;
+      const updateMap: UpdateData<DocumentData> = {
+        rounds: [],
+        winner: deleteField(),
+        finalScores: deleteField(),
+        endedAtMs: deleteField(),
+        pendingNextGame: false,
+        updatedAt: serverNowField(),
+      };
+      if (dealer) updateMap.nextDealerPlayerId = dealer;
+      await updateDoc(doc(this.gamesCol, gameId), updateMap);
+      return {
+        ...game,
+        rounds: [],
+        winner: null,
+        finalScores: null,
+        endedAt: null,
+        pendingNextGame: false,
+        nextDealerPlayerId: dealer,
+      };
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async restoreGameSnapshot(
+    gameId: string,
+    rounds: RoundRecord[],
+    nextDealerPlayerId: string | null
+  ): Promise<Game> {
+    const uid = this.requireUserId();
+    const path = `games/${gameId}`;
+    try {
+      const game = gameFromSnapshot(await getDoc(doc(this.gamesCol, gameId)));
+      if (!game) throw new Error("Game not found.");
+      if (game.ownerUid !== uid) {
+        throw new Error("Only the host can restore this game.");
+      }
+      const restored = rounds.map((r) => ({ ...r, gameId }));
+      const updateMap: UpdateData<DocumentData> = {
+        rounds: roundsToMaps(restored),
+        winner: deleteField(),
+        finalScores: deleteField(),
+        endedAtMs: deleteField(),
+        pendingNextGame: false,
+        nextDealerPlayerId: nextDealerPlayerId ?? deleteField(),
+        updatedAt: serverNowField(),
+      };
+      await updateDoc(doc(this.gamesCol, gameId), updateMap);
+      return {
+        ...game,
+        rounds: restored,
+        winner: null,
+        finalScores: null,
+        endedAt: null,
+        pendingNextGame: false,
+        nextDealerPlayerId,
+      };
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  // ---- Preferences & Settings ----
+
+  async setThemeMode(mode: ThemeMode): Promise<void> {
+    preferencesStore.setThemeMode(mode);
+    await this.updateUserField("themeMode", mode);
+  }
+
+  async setChipsVisible(visible: boolean): Promise<void> {
+    preferencesStore.setChipsVisible(visible);
+    await this.updateUserField("chipsVisible", visible);
+  }
+
+  async dismissModeHint(): Promise<void> {
+    preferencesStore.setModeHintDismissed(true);
+    await this.updateUserField("modeHintDismissed", true);
+  }
+
+  async setPlayersRankingSort(metric: RankingMetricId): Promise<void> {
+    preferencesStore.setPlayersRankingSort(metric);
+    await this.updateUserField("playersRankingSort", metric);
+  }
+
+  async setSessionRankingSort(metric: RankingMetricId): Promise<void> {
+    preferencesStore.setSessionRankingSort(metric);
+    await this.updateUserField("sessionRankingSort", metric);
+  }
+
+  private async updateUserField(key: string, value: unknown): Promise<void> {
+    const uid = this.requireUserId();
+    const path = `users/${uid}`;
+    try {
+      await this.initialize();
+      await updateDoc(this.userSettingsRef, {
+        [key]: value,
+        updatedAt: serverNowField(),
+      });
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async setWinThreshold(newThreshold: number): Promise<boolean> {
+    if (newThreshold < 1 || newThreshold > 100000) {
+      throw new Error("Target must be between 1 and 100,000 points.");
+    }
+    const uid = this.requireUserId();
+    await this.initialize();
+    preferencesStore.setWinThreshold(newThreshold);
+    let threeTeamWinnerTriggered = false;
+    const path = `users/${uid}`;
+    try {
+      const prefs = preferencesFromSnapshot(
+        await getDoc(this.userSettingsRef),
+        preferencesStore.getSnapshot()
+      );
+      await updateDoc(this.userSettingsRef, {
+        winThreshold: newThreshold,
+        updatedAt: serverNowField(),
+      });
+
+      if (prefs.currentSessionGameId) {
+        const game = gameFromSnapshot(
+          await getDoc(doc(this.gamesCol, prefs.currentSessionGameId))
+        );
+        if (game && game.ownerUid === uid && game.winner == null) {
+          if (game.mode === "threeTeams" && game.rounds.length > 0) {
+            const latest = game.rounds[game.rounds.length - 1].scores;
+            const winner = evaluateThreeTeamWinner(latest, newThreshold);
+            if (winner) {
+              threeTeamWinnerTriggered = true;
+              await updateDoc(doc(this.gamesCol, game.id), {
+                winThreshold: newThreshold,
+                winner,
+                pendingNextGame: true,
+                endedAtMs: Date.now(),
+                finalScores: finalScoresToMap({
+                  teamA: latest[0],
+                  teamB: latest[1],
+                  teamC: latest[2],
+                }),
+                updatedAt: serverNowField(),
+              });
+            } else {
+              await updateDoc(doc(this.gamesCol, game.id), {
+                winThreshold: newThreshold,
+                updatedAt: serverNowField(),
+              });
+            }
+          } else {
+            await updateDoc(doc(this.gamesCol, game.id), {
+              winThreshold: newThreshold,
+              updatedAt: serverNowField(),
+            });
+          }
+        }
+      }
+
+      if (prefs.quickGameId) {
+        const quick = gameFromSnapshot(
+          await getDoc(doc(this.gamesCol, prefs.quickGameId))
+        );
+        if (quick && quick.ownerUid === uid) {
+          await updateDoc(doc(this.gamesCol, quick.id), {
+            winThreshold: newThreshold,
+            updatedAt: serverNowField(),
+          });
+        }
+      }
+      return threeTeamWinnerTriggered;
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  // ---- Backup ----
+
+  async exportBackupJson(): Promise<string> {
+    const uid = this.requireUserId();
+    await this.initialize();
+    try {
+      const prefs = preferencesFromSnapshot(
+        await getDoc(this.userSettingsRef),
+        preferencesStore.getSnapshot()
+      );
+      const playersSnap = await getDocs(
+        query(this.playersCol, where("memberUids", "array-contains", uid))
+      );
+      const players = playersSnap.docs
+        .map((d) => playerFromSnapshot(d))
+        .filter((p): p is Player => p !== null && p.ownerUid === uid);
+
+      const sessionsSnap = await getDocs(
+        query(this.sessionsCol, where("participantUids", "array-contains", uid))
+      );
+      const sessions = sessionsSnap.docs
+        .map((d) => sessionFromSnapshot(d))
+        .filter((s): s is Session => s !== null && s.ownerUid === uid);
+
+      const gamesSnap = await getDocs(
+        query(this.gamesCol, where("participantUids", "array-contains", uid))
+      );
+      const games = gamesSnap.docs
+        .map((d) => gameFromSnapshot(d))
+        .filter((g): g is Game => g !== null && g.ownerUid === uid);
+
+      return encodeBackup(prefs, players, sessions, games);
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.LIST, `users/${uid}`);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async importBackupJson(json: string): Promise<void> {
+    const decoded = decodeWithPreview(json).decoded;
+    await this.importDecodedBackup(decoded);
+  }
+
+  async importDecodedBackup(decoded: DecodedBackup): Promise<void> {
+    const uid = this.requireUserId();
+    await this.initialize();
+    try {
+      const [oldP, oldS, oldG] = await Promise.all([
+        getDocs(query(this.playersCol, where("memberUids", "array-contains", uid))),
+        getDocs(query(this.sessionsCol, where("participantUids", "array-contains", uid))),
+        getDocs(query(this.gamesCol, where("participantUids", "array-contains", uid))),
+      ]);
+      const deleteRefs: DocumentReference[] = [
+        ...oldG.docs
+          .map((d) => gameFromSnapshot(d))
+          .filter((g): g is Game => g !== null && g.ownerUid === uid)
+          .map((g) => doc(this.gamesCol, g.id)),
+        ...oldS.docs
+          .map((d) => sessionFromSnapshot(d))
+          .filter((s): s is Session => s !== null && s.ownerUid === uid)
+          .map((s) => doc(this.sessionsCol, s.id)),
+        ...oldP.docs
+          .map((d) => playerFromSnapshot(d))
+          .filter((p): p is Player => p !== null && p.ownerUid === uid)
+          .map((p) => doc(this.playersCol, p.id)),
+      ];
+      await this.commitDeleteChunks(deleteRefs);
+
+      const idMap: Record<string, string> = {};
+      decoded.players.forEach((p) => {
+        idMap[p.id] = newId("p");
+      });
+      decoded.sessions.forEach((s) => {
+        idMap[s.id] = newId("s");
+      });
+      decoded.games.forEach((g) => {
+        idMap[g.id] = newId("g");
+      });
+
+      const newPlayers: Player[] = decoded.players.map((p) => ({
+        ...p,
+        id: idMap[p.id],
+        ownerUid: uid,
+        linkedUid: null,
+        linkedLabel: null,
+      }));
+      const newPlayersById: Record<string, Player> = {};
+      newPlayers.forEach((p) => {
+        newPlayersById[p.id] = p;
+      });
+
+      const newSessions: Session[] = decoded.sessions.map((s) => {
+        const mappedIds = s.playerIds.map((pid) => idMap[pid] ?? pid);
+        return {
+          ...s,
+          id: idMap[s.id],
+          playerIds: mappedIds,
+          ownerUid: uid,
+          participantUids: [uid],
+          playerNames: playerNamesFor(mappedIds, newPlayersById),
+        };
+      });
+
+      const newGames: Game[] = decoded.games.map((g) => {
+        const remapped = this.remapGameIds(g, idMap, uid);
+        return {
+          ...remapped,
+          playerNames: playerNamesFor(gamePlayerIds(remapped), newPlayersById),
+        };
+      });
+
+      const writes: Array<[DocumentReference, Record<string, unknown>]> = [];
+      newPlayers.forEach((p) =>
+        writes.push([doc(this.playersCol, p.id), playerToCreateMap(p, uid)])
+      );
+      newSessions.forEach((s) =>
+        writes.push([
+          doc(this.sessionsCol, s.id),
+          sessionToCreateMap(s, uid, [uid]),
+        ])
+      );
+      newGames.forEach((g) =>
+        writes.push([doc(this.gamesCol, g.id), gameToCreateMap(g, uid, [uid])])
+      );
+      await this.commitSetChunks(writes);
+
+      const updatedPrefs: AppPreferences = {
+        ...decoded.preferences,
+        currentSessionGameId: decoded.preferences.currentSessionGameId
+          ? idMap[decoded.preferences.currentSessionGameId] ?? null
+          : null,
+        quickGameId: decoded.preferences.quickGameId
+          ? idMap[decoded.preferences.quickGameId] ?? null
+          : null,
+      };
+      preferencesStore.applyBackupPreferences(updatedPrefs);
+
+      await updateDoc(this.userSettingsRef, {
+        themeMode: updatedPrefs.themeMode,
+        winThreshold: Math.min(
+          100000,
+          Math.max(1, Math.trunc(updatedPrefs.winThreshold))
+        ),
+        chipsVisible: updatedPrefs.chipsVisible,
+        modeHintDismissed: updatedPrefs.modeHintDismissed,
+        playersRankingSort: updatedPrefs.playersRankingSort.slice(0, 40),
+        sessionRankingSort: updatedPrefs.sessionRankingSort.slice(0, 40),
+        quickTeamAName: (
+          updatedPrefs.quickTeamAName.trim() || "Team A"
+        ).slice(0, 60),
+        quickTeamBName: (
+          updatedPrefs.quickTeamBName.trim() || "Team B"
+        ).slice(0, 60),
+        currentSessionGameId:
+          updatedPrefs.currentSessionGameId ?? deleteField(),
+        quickGameId: updatedPrefs.quickGameId ?? deleteField(),
+        localMigratedAt: Date.now(),
+        updatedAt: serverNowField(),
+      });
+
+      if (!updatedPrefs.quickGameId) {
+        await this.ensureQuickGame();
+      }
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+}

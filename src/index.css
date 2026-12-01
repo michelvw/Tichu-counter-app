@@ -1,0 +1,109 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  src: url("/fonts/PlusJakartaSans.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/JetBrainsMono.ttf") format("truetype");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --bg: #F2F0E8;
+  --surface: #FFFDF8;
+  --surface2: #F5F1E7;
+  --surface3: #E9E3D5;
+  --border: #E1DACB;
+  --border-strong: #C9BEAA;
+  --ink: #202B26;
+  --ink-muted: #58675F;
+  --ink-faint: #7D8981;
+  --brand: #18583F;
+  --brand-strong: #104832;
+  --on-brand: #F8FBF8;
+  --nav-bg: #104832;
+  --team-a: #A96313;
+  --team-a-fill: #D6942E;
+  --team-b: #326C83;
+  --team-b-fill: #4B91A8;
+  --team-c: #80549A;
+  --danger: #BD4540;
+  --on-danger: #FFFDFB;
+  --success: #1D734F;
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #111B16;
+  --surface: #1B2921;
+  --surface2: #26372B;
+  --surface3: #344639;
+  --border: #405344;
+  --border-strong: #647666;
+  --ink: #F4F0E5;
+  --ink-muted: #C5CBBD;
+  --ink-faint: #A4B0A1;
+  --brand: #73C59C;
+  --brand-strong: #90D6B1;
+  --on-brand: #10251A;
+  --nav-bg: #103C2D;
+  --team-a: #EFBD6B;
+  --team-a-fill: #D9A74B;
+  --team-b: #8BC4D1;
+  --team-b-fill: #6AA9BB;
+  --team-c: #D3B2E2;
+  --danger: #F39B8F;
+  --on-danger: #2C100D;
+  --success: #73C59C;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface2: var(--surface2);
+  --color-surface3: var(--surface3);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-faint: var(--ink-faint);
+  --color-brand: var(--brand);
+  --color-brand-strong: var(--brand-strong);
+  --color-on-brand: var(--on-brand);
+  --color-nav-bg: var(--nav-bg);
+  --color-team-a: var(--team-a);
+  --color-team-a-fill: var(--team-a-fill);
+  --color-team-b: var(--team-b);
+  --color-team-b-fill: var(--team-b-fill);
+  --color-team-c: var(--team-c);
+  --color-danger: var(--danger);
+  --color-on-danger: var(--on-danger);
+  --color-success: var(--success);
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg);
+    color: var(--ink);
+    min-height: 100%;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}

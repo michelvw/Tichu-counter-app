@@ -1,0 +1,106 @@
+import {
+  AppPreferences,
+  FinalScores,
+  Game,
+  Lineup,
+  PendingGuestData,
+  Player,
+  PlayerInvite,
+  RankingMetricId,
+  RoundRecord,
+  ScoreboardDraft,
+  Session,
+  ThemeMode,
+} from "../domain/models";
+import { DecodedBackup } from "./pwaMigrationImporter";
+
+export interface TichuRepoSnapshot {
+  preferences: AppPreferences;
+  players: Player[];
+  sessions: Session[];
+  games: Game[];
+  activeOrPausedSession: Session | null;
+  currentSessionGame: Game | null;
+  activeQuickGame: Game | null;
+  streamError: string | null;
+  pendingGuestMerge: PendingGuestData | null;
+}
+
+export interface TichuRepository {
+  readonly isGuestMode: boolean;
+  readonly currentUserId: string;
+  readonly currentUserDisplayName: string;
+  readonly currentUserEmail: string | null;
+
+  getSnapshot(): TichuRepoSnapshot;
+  subscribe(listener: (snapshot: TichuRepoSnapshot) => void): () => void;
+  clearStreamError(): void;
+  close(): void;
+
+  // Cloud bootstrap / guest merge
+  initialize?(): Promise<void>;
+  resolvePendingGuestMerge?(mergeIntoCloud: boolean): Promise<void>;
+
+  // Players & account linking
+  addPlayer(rawName: StringOrError): Promise<Player>;
+  renamePlayer(id: string, rawName: string): Promise<void>;
+  setPlayerActive(id: string, active: boolean): Promise<void>;
+  resetPlayerStatistics(id: string): Promise<void>;
+  deleteArchivedPlayer(id: string): Promise<void>;
+  createPlayerInvite(playerId: string): Promise<PlayerInvite>;
+  claimPlayerInvite(rawCode: string): Promise<string>;
+  linkSelfToPlayer(playerId: string): Promise<void>;
+  unlinkPlayer(playerId: string): Promise<void>;
+
+  // Sessions
+  startSession(playerIds: string[], lineup: Lineup): Promise<[Session, Game]>;
+  pauseSession(sessionId: string): Promise<void>;
+  resumeSession(sessionId: string): Promise<void>;
+  endSession(sessionId: string): Promise<void>;
+  startNewGameInSession(
+    sessionId: string,
+    requestedLineup?: Lineup | null
+  ): Promise<Game>;
+  finishSessionGame(
+    gameId: string,
+    winner: string,
+    finalScores: FinalScores,
+    clearCurrentIfNotThreeTeam?: boolean
+  ): Promise<Game>;
+  deleteGame(gameId: string): Promise<void>;
+  deleteSession(sessionId: string): Promise<void>;
+
+  // Scoring
+  ensureQuickGame(): Promise<Game>;
+  updateQuickTeamName(isTeamA: boolean, rawName: string): Promise<void>;
+  recordRound(
+    gameId: string,
+    draft: ScoreboardDraft,
+    threshold: number
+  ): Promise<Game>;
+  undoLastRound(gameId: string): Promise<Game>;
+  resetGameRounds(
+    gameId: string,
+    firstDealerId?: string | null
+  ): Promise<Game>;
+  restoreGameSnapshot(
+    gameId: string,
+    rounds: RoundRecord[],
+    nextDealerPlayerId: string | null
+  ): Promise<Game>;
+
+  // Preferences & settings
+  setThemeMode(mode: ThemeMode): Promise<void>;
+  setChipsVisible(visible: boolean): Promise<void>;
+  dismissModeHint(): Promise<void>;
+  setPlayersRankingSort(metric: RankingMetricId): Promise<void>;
+  setSessionRankingSort(metric: RankingMetricId): Promise<void>;
+  setWinThreshold(newThreshold: number): Promise<boolean>;
+
+  // Backup export / import
+  exportBackupJson(): Promise<string>;
+  importBackupJson(json: string): Promise<void>;
+  importDecodedBackup(decoded: DecodedBackup): Promise<void>;
+}
+
+type StringOrError = string;

@@ -1,11 +1,24 @@
-<div align="center">
+# Tichu Counter
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Tabletop scorekeeper for the Tichu card game built with React, TypeScript, Vite, Tailwind CSS, and Firebase. Supports Quick Game, 4/5/6-player Sessions, cumulative round score charts, player career statistics, JSON backup & PWA migration, and real-time multi-device sync.
 
-  <h1>Built with AI Studio</h2>
+## Tech Stack
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+- **Frontend:** React 19, TypeScript, Vite 7, Tailwind CSS v4, Lucide icons
+- **Backend / Sync:** Firebase Authentication (Google Sign-In) & Cloud Firestore (plus offline Guest Mode backed by `localStorage`)
+- **Data Model & Rules:** Shared schema and security rules defined in [`DATA_MODEL.md`](DATA_MODEL.md), [`firebase-blueprint.json`](firebase-blueprint.json), and [`firestore.rules`](firestore.rules)
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Development
 
-</div>
+```bash
+npm install
+npm run dev
+```
+
+Runs on `http://0.0.0.0:3000`.
+
+## Scripts
+
+- `npm run dev` — Start the Vite development server on port 3000
+- `npm run build` — Build production bundle to `dist/`
+- `npm run lint` — Run TypeScript typechecking (`tsc --noEmit`) and ESLint (including `@firebase/eslint-plugin-security-rules`)
