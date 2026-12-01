@@ -60,6 +60,9 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.parseColor("#104832"))
         }
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
             rootContainer.setOnApplyWindowInsetsListener { view, insets ->
