@@ -48,8 +48,11 @@ export interface TichuRepository {
   stopLiveShare(shareId?: string): Promise<void>;
 
   // Players & account linking
-  addPlayer(rawName: StringOrError): Promise<Player>;
+  addPlayer(rawName: StringOrError, groups?: string[]): Promise<Player>;
   renamePlayer(id: string, rawName: string): Promise<void>;
+  setPlayerGroups(id: string, groups: string[]): Promise<void>;
+  renamePlayerGroup(oldName: string, newName: string): Promise<void>;
+  deletePlayerGroup(groupName: string): Promise<void>;
   setPlayerActive(id: string, active: boolean): Promise<void>;
   resetPlayerStatistics(id: string): Promise<void>;
   deleteArchivedPlayer(id: string): Promise<void>;

@@ -1,10 +1,24 @@
-import { useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, GitMerge, Link, Trash2, UserPlus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ChevronDown,
+  ChevronUp,
+  FolderKanban,
+  GitMerge,
+  Link,
+  Trash2,
+  UserPlus,
+} from "lucide-react";
 import { ConfirmActionDialog } from "../components/ConfirmActionDialog";
 import { TichuTopBar, TopBarLabeledAction } from "../components/LayoutShell";
+import { ManageGroupsDialog } from "../components/ManageGroupsDialog";
 import { RankingLeaderboardCard } from "../components/RankingLeaderboardCard";
 import { useAppContext } from "../context/AppContext";
-import { Game, Player, PlayerStats } from "../domain/models";
+import {
+  collectPlayerGroupNames,
+  Game,
+  Player,
+  PlayerStats,
+} from "../domain/models";
 import { computePlayerAllTimeStats, rankPlayers } from "../domain/statsCalculator";
 
 interface DuplicateGroup {
@@ -37,8 +51,44 @@ export function PlayersScreen() {
   const [showMergeDuplicatesDialog, setShowMergeDuplicatesDialog] =
     useState(false);
   const [isMergingDuplicates, setIsMergingDuplicates] = useState(false);
+  const [showGroupsDialog, setShowGroupsDialog] = useState(false);
+  const [selectedGroupFilter, setSelectedGroupFilter] =
+    useState<string>("__all__");
 
   const uid = repository.currentUserId;
+
+  const activePlayers = useMemo(
+    () => snapshot.players.filter((p) => p.active),
+    [snapshot.players]
+  );
+
+  const groupNames = useMemo(
+    () => collectPlayerGroupNames(activePlayers),
+    [activePlayers]
+  );
+
+  const ungroupedActiveCount = useMemo(
+    () => activePlayers.filter((p) => p.groups.length === 0).length,
+    [activePlayers]
+  );
+
+  useEffect(() => {
+    if (
+      selectedGroupFilter !== "__all__" &&
+      selectedGroupFilter !== "__ungrouped__" &&
+      !groupNames.some(
+        (g) => g.toLowerCase() === selectedGroupFilter.toLowerCase()
+      )
+    ) {
+      setSelectedGroupFilter("__all__");
+    }
+    if (
+      selectedGroupFilter === "__ungrouped__" &&
+      ungroupedActiveCount === 0
+    ) {
+      setSelectedGroupFilter("__all__");
+    }
+  }, [selectedGroupFilter, groupNames, ungroupedActiveCount]);
 
   const { rankedActivePlayers, archivedPlayers, playersById, duplicateGroups } =
     useMemo(() => {
@@ -60,9 +110,19 @@ export function PlayersScreen() {
         );
       }
 
-      const activeWithStats: [Player, PlayerStats][] = snapshot.players
-        .filter((p) => p.active)
-        .map((p) => [p, statsByPlayerId[p.id]]);
+      const filteredActive = snapshot.players.filter((p) => {
+        if (!p.active) return false;
+        if (selectedGroupFilter === "__all__") return true;
+        if (selectedGroupFilter === "__ungrouped__") {
+          return p.groups.length === 0;
+        }
+        const key = selectedGroupFilter.toLowerCase();
+        return p.groups.some((g) => g.toLowerCase() === key);
+      });
+
+      const activeWithStats: [Player, PlayerStats][] = filteredActive.map(
+        (p) => [p, statsByPlayerId[p.id]]
+      );
 
       const ranked = rankPlayers(
         activeWithStats,
@@ -127,13 +187,22 @@ export function PlayersScreen() {
         playersById: byId,
         duplicateGroups: dupGroups,
       };
-    }, [snapshot, uid]);
+    }, [snapshot, uid, selectedGroupFilter]);
+
+  const activeGroupForNewPlayer =
+    selectedGroupFilter !== "__all__" &&
+    selectedGroupFilter !== "__ungrouped__"
+      ? selectedGroupFilter
+      : null;
 
   const handleAddPlayer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newPlayerName.trim()) return;
     try {
-      await repository.addPlayer(newPlayerName);
+      await repository.addPlayer(
+        newPlayerName,
+        activeGroupForNewPlayer ? [activeGroupForNewPlayer] : []
+      );
       setNewPlayerName("");
     } catch (err) {
       showToast(
@@ -384,22 +453,34 @@ export function PlayersScreen() {
         </div>
       )}
 
+      <ManageGroupsDialog
+        open={showGroupsDialog}
+        onDismiss={() => setShowGroupsDialog(false)}
+      />
+
       <TichuTopBar
         title="Players"
         trailingActions={
-          <TopBarLabeledAction
-            icon={<Link className="w-5 h-5" />}
-            label="Claim"
-            onClick={() => {
-              if (isGuestMode) {
-                setSignInError(null);
-                setShowSignInDialog(true);
-              } else {
-                setClaimCodeInput("");
-                setShowClaimDialog(true);
-              }
-            }}
-          />
+          <>
+            <TopBarLabeledAction
+              icon={<FolderKanban className="w-5 h-5" />}
+              label="Groups"
+              onClick={() => setShowGroupsDialog(true)}
+            />
+            <TopBarLabeledAction
+              icon={<Link className="w-5 h-5" />}
+              label="Claim"
+              onClick={() => {
+                if (isGuestMode) {
+                  setSignInError(null);
+                  setShowSignInDialog(true);
+                } else {
+                  setClaimCodeInput("");
+                  setShowClaimDialog(true);
+                }
+              }}
+            />
+          </>
         }
       />
 
@@ -413,8 +494,16 @@ export function PlayersScreen() {
               type="text"
               value={newPlayerName}
               onChange={(e) => setNewPlayerName(e.target.value)}
-              placeholder="Add guest or roster player"
-              aria-label="Add guest or roster player"
+              placeholder={
+                activeGroupForNewPlayer
+                  ? `Add player to ${activeGroupForNewPlayer}`
+                  : "Add guest or roster player"
+              }
+              aria-label={
+                activeGroupForNewPlayer
+                  ? `Add player to ${activeGroupForNewPlayer}`
+                  : "Add guest or roster player"
+              }
               className="flex-1 min-w-0 h-12 rounded-xl bg-surface2 border border-line-strong px-3.5 text-sm sm:text-base text-ink placeholder:text-ink-faint focus:outline-none focus:border-brand"
             />
             <button
@@ -455,8 +544,74 @@ export function PlayersScreen() {
             </div>
           )}
 
+          {groupNames.length > 0 && (
+            <div
+              className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+              role="tablist"
+              aria-label="Filter leaderboard by group"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedGroupFilter === "__all__"}
+                onClick={() => setSelectedGroupFilter("__all__")}
+                className={`min-h-9 px-3 rounded-xl text-xs font-semibold border whitespace-nowrap transition-colors cursor-pointer ${
+                  selectedGroupFilter === "__all__"
+                    ? "bg-brand text-on-brand border-brand"
+                    : "bg-surface border-line-strong text-ink-muted hover:bg-surface2 hover:text-ink"
+                }`}
+              >
+                All ({activePlayers.length})
+              </button>
+              {groupNames.map((gName) => {
+                const isSelectedTab =
+                  selectedGroupFilter.toLowerCase() === gName.toLowerCase();
+                const count = activePlayers.filter((p) =>
+                  p.groups.some((g) => g.toLowerCase() === gName.toLowerCase())
+                ).length;
+                return (
+                  <button
+                    key={gName}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelectedTab}
+                    onClick={() => setSelectedGroupFilter(gName)}
+                    className={`min-h-9 px-3 rounded-xl text-xs font-semibold border whitespace-nowrap transition-colors cursor-pointer ${
+                      isSelectedTab
+                        ? "bg-brand text-on-brand border-brand"
+                        : "bg-surface border-line-strong text-ink-muted hover:bg-surface2 hover:text-ink"
+                    }`}
+                  >
+                    {gName} ({count})
+                  </button>
+                );
+              })}
+              {ungroupedActiveCount > 0 && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selectedGroupFilter === "__ungrouped__"}
+                  onClick={() => setSelectedGroupFilter("__ungrouped__")}
+                  className={`min-h-9 px-3 rounded-xl text-xs font-semibold border whitespace-nowrap transition-colors cursor-pointer ${
+                    selectedGroupFilter === "__ungrouped__"
+                      ? "bg-brand text-on-brand border-brand"
+                      : "bg-surface border-line-strong text-ink-muted hover:bg-surface2 hover:text-ink"
+                  }`}
+                >
+                  Ungrouped ({ungroupedActiveCount})
+                </button>
+              )}
+            </div>
+          )}
+
           <RankingLeaderboardCard
-            title="Player leaderboard"
+            title={
+              activeGroupForNewPlayer
+                ? `${activeGroupForNewPlayer} leaderboard`
+                : selectedGroupFilter === "__ungrouped__"
+                  ? "Ungrouped players"
+                  : "Player leaderboard"
+            }
             rankings={rankedActivePlayers}
             selectedMetric={snapshot.preferences.playersRankingSort}
             onSelectMetric={(metric) =>

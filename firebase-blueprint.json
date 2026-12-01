@@ -50,6 +50,7 @@
         "createdAtMs": { "type": "integer" },
         "statsResetAt": { "type": "integer" },
         "lastClaimCode": { "type": "string" },
+        "groups": { "type": "array", "description": "Optional list of playgroup names this player belongs to (max 10 items, each 1-40 chars)." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
       },

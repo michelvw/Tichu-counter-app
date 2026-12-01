@@ -202,13 +202,20 @@ test("Players enforce memberUids query filter, owner updates, and guest/archive 
     })
   );
 
-  // Owner can rename, reset stats, archive, and delete
+  // Owner can rename, update groups, reset stats, archive, and delete
   await assertSucceeds(
     hostDb.collection("players").doc("p_bob").update({
       name: "Bobby",
+      groups: ["Friday Crew", "Work"],
       active: false,
       statsResetAt: Date.now(),
       updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    hostDb.collection("players").doc("p_bob").update({
+      groups: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"],
+      updatedAt: pastDate(500),
     })
   );
   await assertSucceeds(hostDb.collection("players").doc("p_bob").delete());

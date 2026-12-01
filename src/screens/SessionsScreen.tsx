@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
+  FolderKanban,
   History,
   Pause,
   Play,
@@ -13,6 +14,7 @@ import { EmptyStateCard } from "../components/EmptyStateCard";
 import { TichuTopBar, TopBarLabeledAction } from "../components/LayoutShell";
 import { LineupPreviewSection } from "../components/LineupPreviewSection";
 import { LiveShareDialog } from "../components/LiveShareDialog";
+import { ManageGroupsDialog } from "../components/ManageGroupsDialog";
 import { useAppContext } from "../context/AppContext";
 import {
   isValidLineupFor,
@@ -20,7 +22,12 @@ import {
   previewRandomLineup,
   swapPlayersInLineup,
 } from "../domain/lineupGenerator";
-import { INITIAL_DRAFT, Lineup, Player } from "../domain/models";
+import {
+  collectPlayerGroupNames,
+  INITIAL_DRAFT,
+  Lineup,
+  Player,
+} from "../domain/models";
 import { buildLineupSummary, resolvePlayerName } from "../utils/sessionUiHelpers";
 
 export function SessionsScreen() {
@@ -41,6 +48,8 @@ export function SessionsScreen() {
   const [swapFirstPlayerId, setSwapFirstPlayerId] = useState<string | null>(null);
   const [showEndSessionDialog, setShowEndSessionDialog] = useState(false);
   const [showLiveShareDialog, setShowLiveShareDialog] = useState(false);
+  const [showGroupsDialog, setShowGroupsDialog] = useState(false);
+  const [activeGroupFilter, setActiveGroupFilter] = useState<string>("__all__");
 
   const uid = repository.currentUserId;
 
@@ -52,11 +61,87 @@ export function SessionsScreen() {
 
   const activePlayers = useMemo(
     () =>
-      snapshot.players.filter(
-        (p) => p.active && (!p.ownerUid || p.ownerUid === uid)
-      ),
+      snapshot.players
+        .filter((p) => p.active && (!p.ownerUid || p.ownerUid === uid))
+        .sort((a, b) =>
+          a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+        ),
     [snapshot.players, uid]
   );
+
+  const groupNames = useMemo(
+    () => collectPlayerGroupNames(activePlayers),
+    [activePlayers]
+  );
+
+  const ungroupedActivePlayers = useMemo(
+    () => activePlayers.filter((p) => p.groups.length === 0),
+    [activePlayers]
+  );
+
+  useEffect(() => {
+    if (
+      activeGroupFilter !== "__all__" &&
+      activeGroupFilter !== "__ungrouped__" &&
+      !groupNames.some(
+        (g) => g.toLowerCase() === activeGroupFilter.toLowerCase()
+      )
+    ) {
+      setActiveGroupFilter("__all__");
+    }
+    if (
+      activeGroupFilter === "__ungrouped__" &&
+      ungroupedActivePlayers.length === 0
+    ) {
+      setActiveGroupFilter("__all__");
+    }
+  }, [activeGroupFilter, groupNames, ungroupedActivePlayers.length]);
+
+  const groupedPlayerSections = useMemo(() => {
+    if (groupNames.length === 0) return [];
+    const sections: Array<{
+      key: string;
+      label: string;
+      isUngrouped: boolean;
+      players: Player[];
+    }> = [];
+
+    const wantAll = activeGroupFilter === "__all__";
+    for (const gName of groupNames) {
+      if (
+        !wantAll &&
+        activeGroupFilter.toLowerCase() !== gName.toLowerCase()
+      ) {
+        continue;
+      }
+      const key = gName.toLowerCase();
+      const members = activePlayers.filter((p) =>
+        p.groups.some((g) => g.toLowerCase() === key)
+      );
+      if (members.length > 0) {
+        sections.push({
+          key: `g:${key}`,
+          label: gName,
+          isUngrouped: false,
+          players: members,
+        });
+      }
+    }
+
+    if (
+      (wantAll || activeGroupFilter === "__ungrouped__") &&
+      ungroupedActivePlayers.length > 0
+    ) {
+      sections.push({
+        key: "ungrouped",
+        label: "Ungrouped",
+        isUngrouped: true,
+        players: ungroupedActivePlayers,
+      });
+    }
+
+    return sections;
+  }, [activePlayers, groupNames, ungroupedActivePlayers, activeGroupFilter]);
 
   const activeSession = snapshot.activeOrPausedSession;
   const isActiveHost =
@@ -129,6 +214,26 @@ export function SessionsScreen() {
     setSelectedPlayerIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
+    setSwapFirstPlayerId(null);
+  };
+
+  const handleToggleGroupSelection = (groupPlayers: Player[]) => {
+    const groupIds = groupPlayers.map((p) => p.id);
+    const allSelected =
+      groupIds.length > 0 &&
+      groupIds.every((id) => selectedPlayerIds.includes(id));
+
+    if (allSelected) {
+      setSelectedPlayerIds((prev) =>
+        prev.filter((id) => !groupIds.includes(id))
+      );
+    } else if (groupIds.length <= 6) {
+      setSelectedPlayerIds(groupIds);
+    } else {
+      setSelectedPlayerIds((prev) =>
+        prev.filter((id) => !groupIds.includes(id))
+      );
+    }
     setSwapFirstPlayerId(null);
   };
 
@@ -244,6 +349,11 @@ export function SessionsScreen() {
         open={showLiveShareDialog}
         onDismiss={() => setShowLiveShareDialog(false)}
         isSessionContext
+      />
+
+      <ManageGroupsDialog
+        open={showGroupsDialog}
+        onDismiss={() => setShowGroupsDialog(false)}
       />
 
       <TichuTopBar
@@ -425,11 +535,23 @@ export function SessionsScreen() {
             </>
           ) : (
             <>
-              <div className="space-y-1">
-                <h2 className="text-2xl font-bold text-ink">New session</h2>
-                <p className="text-sm text-ink-muted">
-                  Choose 4, 5 or 6 players to get started.
-                </p>
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <h2 className="text-2xl font-bold text-ink">New session</h2>
+                  <p className="text-sm text-ink-muted">
+                    Choose 4, 5 or 6 players to get started.
+                  </p>
+                </div>
+                {activePlayers.length >= 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowGroupsDialog(true)}
+                    className="min-h-10 px-3 rounded-xl border border-line-strong bg-surface text-xs font-semibold text-ink flex items-center gap-1.5 hover:bg-surface2 shrink-0 cursor-pointer transition-colors"
+                  >
+                    <FolderKanban className="w-4 h-4 text-brand" />
+                    <span>{groupNames.length > 0 ? "Groups" : "Group players"}</span>
+                  </button>
+                )}
               </div>
 
               {activePlayers.length < 4 ? (
@@ -442,35 +564,193 @@ export function SessionsScreen() {
                 />
               ) : (
                 <>
-                  <div className="rounded-2xl bg-surface border border-line divide-y divide-line overflow-hidden">
-                    {activePlayers.map((player) => {
-                      const isSelected = selectedPlayerIds.includes(player.id);
-                      return (
-                        <label
-                          key={player.id}
-                          className={`min-h-[52px] px-3.5 py-2 flex items-center gap-3 cursor-pointer transition-colors ${
-                            isSelected
-                              ? "bg-team-a/12 font-semibold"
-                              : "hover:bg-surface2/60"
+                  {groupNames.length > 0 && (
+                    <div
+                      className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                      role="tablist"
+                      aria-label="Filter players by group"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeGroupFilter === "__all__"}
+                        onClick={() => setActiveGroupFilter("__all__")}
+                        className={`min-h-9 px-3 rounded-xl text-xs font-semibold border whitespace-nowrap transition-colors cursor-pointer ${
+                          activeGroupFilter === "__all__"
+                            ? "bg-brand text-on-brand border-brand"
+                            : "bg-surface border-line-strong text-ink-muted hover:bg-surface2 hover:text-ink"
+                        }`}
+                      >
+                        All ({activePlayers.length})
+                      </button>
+                      {groupNames.map((gName) => {
+                        const isSelectedTab =
+                          activeGroupFilter.toLowerCase() ===
+                          gName.toLowerCase();
+                        const count = activePlayers.filter((p) =>
+                          p.groups.some(
+                            (g) => g.toLowerCase() === gName.toLowerCase()
+                          )
+                        ).length;
+                        return (
+                          <button
+                            key={gName}
+                            type="button"
+                            role="tab"
+                            aria-selected={isSelectedTab}
+                            onClick={() => setActiveGroupFilter(gName)}
+                            className={`min-h-9 px-3 rounded-xl text-xs font-semibold border whitespace-nowrap transition-colors cursor-pointer ${
+                              isSelectedTab
+                                ? "bg-brand text-on-brand border-brand"
+                                : "bg-surface border-line-strong text-ink-muted hover:bg-surface2 hover:text-ink"
+                            }`}
+                          >
+                            {gName} ({count})
+                          </button>
+                        );
+                      })}
+                      {ungroupedActivePlayers.length > 0 && (
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={activeGroupFilter === "__ungrouped__"}
+                          onClick={() => setActiveGroupFilter("__ungrouped__")}
+                          className={`min-h-9 px-3 rounded-xl text-xs font-semibold border whitespace-nowrap transition-colors cursor-pointer ${
+                            activeGroupFilter === "__ungrouped__"
+                              ? "bg-brand text-on-brand border-brand"
+                              : "bg-surface border-line-strong text-ink-muted hover:bg-surface2 hover:text-ink"
                           }`}
                         >
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => togglePlayerSelection(player.id)}
-                            className="w-4 h-4 accent-brand rounded cursor-pointer"
-                          />
-                          <span className="text-sm sm:text-base text-ink">
-                            {player.name}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
+                          Ungrouped ({ungroupedActivePlayers.length})
+                        </button>
+                      )}
+                    </div>
+                  )}
 
-                  <p className="text-sm text-ink-muted">
-                    {targetIds.length} selected · need 4, 5 or 6
-                  </p>
+                  {groupNames.length === 0 ? (
+                    <div className="rounded-2xl bg-surface border border-line divide-y divide-line overflow-hidden">
+                      {activePlayers.map((player) => {
+                        const isSelected = selectedPlayerIds.includes(
+                          player.id
+                        );
+                        return (
+                          <label
+                            key={player.id}
+                            className={`min-h-[52px] px-3.5 py-2 flex items-center gap-3 cursor-pointer transition-colors ${
+                              isSelected
+                                ? "bg-team-a/12 font-semibold"
+                                : "hover:bg-surface2/60"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => togglePlayerSelection(player.id)}
+                              className="w-4 h-4 accent-brand rounded cursor-pointer"
+                            />
+                            <span className="text-sm sm:text-base text-ink">
+                              {player.name}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {groupedPlayerSections.map((section) => {
+                        const selectedInSection = section.players.filter((p) =>
+                          selectedPlayerIds.includes(p.id)
+                        ).length;
+                        const allInSectionSelected =
+                          section.players.length > 0 &&
+                          selectedInSection === section.players.length;
+                        const showQuickSelect =
+                          !section.isUngrouped &&
+                          (section.players.length <= 6 ||
+                            selectedInSection > 0);
+
+                        return (
+                          <div
+                            key={section.key}
+                            className="rounded-2xl bg-surface border border-line overflow-hidden"
+                          >
+                            <div className="px-3.5 py-2.5 bg-surface2/55 border-b border-line flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="text-xs font-bold uppercase tracking-wider text-ink-muted truncate">
+                                  {section.label}
+                                </span>
+                                <span className="font-mono text-[11px] font-semibold text-ink-faint tabular-nums shrink-0">
+                                  {selectedInSection}/{section.players.length}
+                                </span>
+                              </div>
+                              {showQuickSelect && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleToggleGroupSelection(section.players)
+                                  }
+                                  className="min-h-8 px-2.5 rounded-lg text-xs font-bold text-brand hover:bg-brand/10 shrink-0 cursor-pointer transition-colors"
+                                >
+                                  {allInSectionSelected
+                                    ? "Clear group"
+                                    : section.players.length <= 6
+                                      ? "Select group"
+                                      : "Clear"}
+                                </button>
+                              )}
+                            </div>
+                            <div className="divide-y divide-line">
+                              {section.players.map((player) => {
+                                const isSelected = selectedPlayerIds.includes(
+                                  player.id
+                                );
+                                return (
+                                  <label
+                                    key={`${section.key}-${player.id}`}
+                                    className={`min-h-[50px] px-3.5 py-2 flex items-center gap-3 cursor-pointer transition-colors ${
+                                      isSelected
+                                        ? "bg-team-a/12 font-semibold"
+                                        : "hover:bg-surface2/60"
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={isSelected}
+                                      onChange={() =>
+                                        togglePlayerSelection(player.id)
+                                      }
+                                      className="w-4 h-4 accent-brand rounded cursor-pointer"
+                                    />
+                                    <span className="text-sm sm:text-base text-ink flex-1 truncate">
+                                      {player.name}
+                                    </span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm text-ink-muted">
+                      {targetIds.length} selected · need 4, 5 or 6
+                    </p>
+                    {targetIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPlayerIds([]);
+                          setSwapFirstPlayerId(null);
+                        }}
+                        className="text-xs font-bold text-ink-muted hover:text-ink px-2 py-1 rounded-lg hover:bg-surface2 cursor-pointer"
+                      >
+                        Clear selection
+                      </button>
+                    )}
+                  </div>
 
                   {previewLineup && (
                     <LineupPreviewSection

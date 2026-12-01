@@ -2,9 +2,11 @@ import { useMemo, useState } from "react";
 import {
   Archive,
   Copy,
+  FolderKanban,
   GitMerge,
   Link,
   Pencil,
+  Plus,
   RotateCcw,
   Unlink,
   User,
@@ -14,7 +16,13 @@ import { ConfirmActionDialog } from "../components/ConfirmActionDialog";
 import { EmptyStateCard } from "../components/EmptyStateCard";
 import { TichuTopBar } from "../components/LayoutShell";
 import { useAppContext } from "../context/AppContext";
-import { Game, PlayerInvite } from "../domain/models";
+import {
+  collectPlayerGroupNames,
+  Game,
+  MAX_GROUP_NAME_LENGTH,
+  normalizePlayerGroups,
+  PlayerInvite,
+} from "../domain/models";
 import { computePlayerAllTimeStats } from "../domain/statsCalculator";
 import { SummaryMetricCard } from "../utils/sessionUiHelpers";
 
@@ -49,6 +57,11 @@ export function PlayerStatsScreen({ playerId }: { playerId: string }) {
   const [showMergeDialog, setShowMergeDialog] = useState(false);
   const [mergeTargetId, setMergeTargetId] = useState<string | null>(null);
   const [isMerging, setIsMerging] = useState(false);
+
+  const [showGroupsDialog, setShowGroupsDialog] = useState(false);
+  const [draftGroups, setDraftGroups] = useState<string[]>([]);
+  const [newGroupInput, setNewGroupInput] = useState("");
+  const [isSavingGroups, setIsSavingGroups] = useState(false);
 
   const uid = repository.currentUserId;
 
@@ -102,6 +115,48 @@ export function PlayerStatsScreen({ playerId }: { playerId: string }) {
 
   const selectedMergeTarget =
     mergeTargets.find((p) => p.id === mergeTargetId) ?? null;
+
+  const availableGroupOptions = useMemo(() => {
+    const ownedPlayers = snapshot.players.filter(
+      (p) => isGuestMode || !p.ownerUid || p.ownerUid === uid
+    );
+    const existing = collectPlayerGroupNames(ownedPlayers);
+    return normalizePlayerGroups([...existing, ...draftGroups]);
+  }, [snapshot.players, isGuestMode, uid, draftGroups]);
+
+  const toggleDraftGroup = (groupName: string) => {
+    const key = groupName.toLowerCase();
+    setDraftGroups((prev) =>
+      prev.some((g) => g.toLowerCase() === key)
+        ? prev.filter((g) => g.toLowerCase() !== key)
+        : normalizePlayerGroups([...prev, groupName])
+    );
+  };
+
+  const handleAddGroupOption = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newGroupInput.trim().slice(0, MAX_GROUP_NAME_LENGTH);
+    if (!trimmed) return;
+    setDraftGroups((prev) => normalizePlayerGroups([...prev, trimmed]));
+    setNewGroupInput("");
+  };
+
+  const handleSavePlayerGroups = async () => {
+    if (!player || isSavingGroups) return;
+    setIsSavingGroups(true);
+    try {
+      await repository.setPlayerGroups(player.id, draftGroups);
+      setShowGroupsDialog(false);
+      showToast(`Updated groups for ${player.name}.`);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Could not save player groups.",
+        true
+      );
+    } finally {
+      setIsSavingGroups(false);
+    }
+  };
 
   const handleGenerateInvite = async () => {
     if (!player || isInviteBusy) return;
@@ -489,6 +544,104 @@ export function PlayerStatsScreen({ playerId }: { playerId: string }) {
         </div>
       )}
 
+      {showGroupsDialog && player && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => !isSavingGroups && setShowGroupsDialog(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-surface border border-line p-6 shadow-xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <h2 className="text-lg font-bold text-ink">
+                Groups for {player.name}
+              </h2>
+              <p className="text-sm text-ink-muted">
+                Choose which playgroups {player.name} belongs to.
+              </p>
+            </div>
+
+            <form
+              onSubmit={handleAddGroupOption}
+              className="flex items-center gap-2"
+            >
+              <input
+                type="text"
+                value={newGroupInput}
+                maxLength={MAX_GROUP_NAME_LENGTH}
+                disabled={isSavingGroups}
+                onChange={(e) => setNewGroupInput(e.target.value)}
+                placeholder="Add new group name"
+                className="flex-1 min-w-0 h-11 rounded-xl bg-surface2 border border-line-strong px-3.5 text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:border-brand"
+              />
+              <button
+                type="submit"
+                disabled={isSavingGroups || !newGroupInput.trim()}
+                className="h-11 px-3 rounded-xl border border-line-strong text-brand text-sm font-bold flex items-center gap-1 hover:bg-surface2 disabled:opacity-45 shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add</span>
+              </button>
+            </form>
+
+            {availableGroupOptions.length === 0 ? (
+              <p className="text-sm text-ink-muted text-center py-4">
+                Type a group name above to create your first group.
+              </p>
+            ) : (
+              <div className="max-h-56 overflow-y-auto rounded-xl border border-line divide-y divide-line">
+                {availableGroupOptions.map((gName) => {
+                  const checked = draftGroups.some(
+                    (g) => g.toLowerCase() === gName.toLowerCase()
+                  );
+                  return (
+                    <label
+                      key={gName}
+                      className={`min-h-[48px] px-3.5 py-2 flex items-center gap-3 cursor-pointer transition-colors ${
+                        checked
+                          ? "bg-brand/10 font-semibold"
+                          : "hover:bg-surface2/60"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={isSavingGroups}
+                        onChange={() => toggleDraftGroup(gName)}
+                        className="w-4 h-4 accent-brand rounded cursor-pointer"
+                      />
+                      <span className="text-sm text-ink truncate">{gName}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isSavingGroups}
+                onClick={() => setShowGroupsDialog(false)}
+                className="min-h-11 px-4 rounded-xl text-sm font-semibold text-ink-muted hover:bg-surface2 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isSavingGroups}
+                onClick={() => void handleSavePlayerGroups()}
+                className="min-h-11 px-4 rounded-xl bg-brand text-on-brand text-sm font-bold hover:bg-brand-strong disabled:opacity-50 cursor-pointer"
+              >
+                {isSavingGroups ? "Saving..." : "Save"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <TichuTopBar title="Player Statistics" onBack={goBack} />
 
       <main className="flex-1 p-4 sm:p-6 flex justify-center">
@@ -534,6 +687,35 @@ export function PlayerStatsScreen({ playerId }: { playerId: string }) {
                   </button>
                 )}
               </div>
+
+              {(isHost || player.groups.length > 0) && (
+                <div className="rounded-2xl bg-surface border border-line px-4 py-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-[11px] font-bold tracking-wider uppercase text-ink-faint flex items-center gap-1.5">
+                      <FolderKanban className="w-3.5 h-3.5 text-brand" />
+                      <span>Groups</span>
+                    </div>
+                    <p className="text-sm font-medium text-ink truncate">
+                      {player.groups.length > 0
+                        ? player.groups.join(" · ")
+                        : "Not assigned to a group"}
+                    </p>
+                  </div>
+                  {isHost && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraftGroups(player.groups);
+                        setNewGroupInput("");
+                        setShowGroupsDialog(true);
+                      }}
+                      className="min-h-10 px-3.5 rounded-xl border border-line-strong text-xs font-bold text-brand hover:bg-surface2 shrink-0 cursor-pointer"
+                    >
+                      Edit
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* Win rate hero card */}
               <div className="rounded-2xl bg-surface border border-line overflow-hidden">

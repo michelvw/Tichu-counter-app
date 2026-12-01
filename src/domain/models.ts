@@ -113,6 +113,45 @@ export function formatChartLabel(call: TichuCall, doubleWin: boolean): string {
   return (doubleWin ? "⇉ " : "") + code;
 }
 
+export const MAX_PLAYER_GROUPS = 10;
+export const MAX_GROUP_NAME_LENGTH = 40;
+
+export function normalizePlayerGroups(
+  groups: string[] | null | undefined
+): string[] {
+  if (!Array.isArray(groups)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of groups) {
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim().slice(0, MAX_GROUP_NAME_LENGTH);
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+    if (out.length >= MAX_PLAYER_GROUPS) break;
+  }
+  return out.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+}
+
+export function collectPlayerGroupNames(players: Player[]): string[] {
+  const seen = new Map<string, string>();
+  for (const p of players) {
+    for (const g of p.groups ?? []) {
+      const trimmed = g.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.set(key, trimmed);
+      }
+    }
+  }
+  return Array.from(seen.values()).sort((a, b) =>
+    a.toLowerCase().localeCompare(b.toLowerCase())
+  );
+}
+
 export interface Player {
   id: string;
   name: string;
@@ -122,6 +161,7 @@ export interface Player {
   ownerUid: string;
   linkedUid: string | null;
   linkedLabel: string | null;
+  groups: string[];
 }
 
 export interface PlayerInvite {

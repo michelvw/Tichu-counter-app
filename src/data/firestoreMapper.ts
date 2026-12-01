@@ -13,6 +13,7 @@ import {
   FinalScores,
   Game,
   LiveShare,
+  normalizePlayerGroups,
   parseGameMode,
   parseLiveShareStatus,
   parseRankingMetric,
@@ -210,6 +211,10 @@ export function playerToCreateMap(
   if (player.statsResetAt != null && player.statsResetAt >= 0) {
     map.statsResetAt = Math.trunc(player.statsResetAt);
   }
+  const cleanGroups = normalizePlayerGroups(player.groups);
+  if (cleanGroups.length > 0) {
+    map.groups = cleanGroups;
+  }
   return map;
 }
 
@@ -235,6 +240,7 @@ export function playerFromSnapshot(
       typeof data.linkedLabel === "string" && data.linkedLabel.trim()
         ? data.linkedLabel
         : null,
+    groups: normalizePlayerGroups(asStringList(data.groups)),
   };
 }
 

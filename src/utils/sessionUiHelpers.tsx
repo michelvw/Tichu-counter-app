@@ -95,6 +95,7 @@ export function buildSessionDetail(
         ownerUid: "",
         linkedUid: null,
         linkedLabel: null,
+        groups: [],
       };
       return [p, computePlayerSessionStats(playersById[pid], pid, sGames)];
     }),

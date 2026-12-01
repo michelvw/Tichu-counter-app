@@ -36,6 +36,8 @@ import {
   Game,
   Lineup,
   LiveShare,
+  MAX_GROUP_NAME_LENGTH,
+  normalizePlayerGroups,
   PendingGuestData,
   Player,
   PlayerInvite,
@@ -1249,7 +1251,7 @@ export class FirestoreTichuRepository implements TichuRepository {
 
   // ---- Players & Account Linking ----
 
-  async addPlayer(rawName: string): Promise<Player> {
+  async addPlayer(rawName: string, groups: string[] = []): Promise<Player> {
     const uid = this.requireUserId();
     await this.initialize();
     const name = rawName.trim();
@@ -1268,6 +1270,7 @@ export class FirestoreTichuRepository implements TichuRepository {
       ownerUid: uid,
       linkedUid: null,
       linkedLabel: null,
+      groups: normalizePlayerGroups(groups),
     };
     const path = `players/${id}`;
     try {
@@ -1365,6 +1368,108 @@ export class FirestoreTichuRepository implements TichuRepository {
           await this.syncLiveShareForGame(mirroredGame, undefined, playersById);
         }
       }
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async setPlayerGroups(id: string, groups: string[]): Promise<void> {
+    const uid = this.requireUserId();
+    const path = `players/${id}`;
+    try {
+      const playerDoc = await getDoc(doc(this.playersCol, id));
+      const existing = playerFromSnapshot(playerDoc);
+      if (!existing) throw new Error("Player not found.");
+      if (existing.ownerUid !== uid) {
+        throw new Error(
+          `Only the host who created ${existing.name} can change their groups.`
+        );
+      }
+      const cleanGroups = normalizePlayerGroups(groups);
+      await updateDoc(doc(this.playersCol, id), {
+        groups: cleanGroups.length > 0 ? cleanGroups : deleteField(),
+        updatedAt: serverNowField(),
+      });
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async renamePlayerGroup(oldName: string, newName: string): Promise<void> {
+    const uid = this.requireUserId();
+    const oldTrimmed = oldName.trim();
+    const nextTrimmed = newName.trim();
+    if (!oldTrimmed || !nextTrimmed) {
+      throw new Error("Group name can't be empty.");
+    }
+    if (nextTrimmed.length > MAX_GROUP_NAME_LENGTH) {
+      throw new Error(
+        `Group name must be ${MAX_GROUP_NAME_LENGTH} characters or less.`
+      );
+    }
+    const oldKey = oldTrimmed.toLowerCase();
+    const path = "players";
+    try {
+      const snap = await getDocs(
+        query(this.playersCol, where("memberUids", "array-contains", uid))
+      );
+      const updates: Array<[DocumentReference, UpdateData<DocumentData>]> = [];
+      snap.docs.forEach((d) => {
+        const p = playerFromSnapshot(d);
+        if (!p || p.ownerUid !== uid) return;
+        if (!p.groups.some((g) => g.toLowerCase() === oldKey)) return;
+        const nextGroups = normalizePlayerGroups(
+          p.groups.map((g) => (g.toLowerCase() === oldKey ? nextTrimmed : g))
+        );
+        updates.push([
+          doc(this.playersCol, p.id),
+          {
+            groups: nextGroups.length > 0 ? nextGroups : deleteField(),
+            updatedAt: serverNowField(),
+          },
+        ]);
+      });
+      await this.commitUpdateChunks(updates);
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async deletePlayerGroup(groupName: string): Promise<void> {
+    const uid = this.requireUserId();
+    const targetKey = groupName.trim().toLowerCase();
+    if (!targetKey) return;
+    const path = "players";
+    try {
+      const snap = await getDocs(
+        query(this.playersCol, where("memberUids", "array-contains", uid))
+      );
+      const updates: Array<[DocumentReference, UpdateData<DocumentData>]> = [];
+      snap.docs.forEach((d) => {
+        const p = playerFromSnapshot(d);
+        if (!p || p.ownerUid !== uid) return;
+        if (!p.groups.some((g) => g.toLowerCase() === targetKey)) return;
+        const nextGroups = p.groups.filter(
+          (g) => g.toLowerCase() !== targetKey
+        );
+        updates.push([
+          doc(this.playersCol, p.id),
+          {
+            groups: nextGroups.length > 0 ? nextGroups : deleteField(),
+            updatedAt: serverNowField(),
+          },
+        ]);
+      });
+      await this.commitUpdateChunks(updates);
     } catch (error) {
       if (isPermissionDeniedError(error)) {
         handleFirestoreError(error, OperationType.UPDATE, path);
@@ -2007,6 +2112,15 @@ export class FirestoreTichuRepository implements TichuRepository {
       }
       if (!target.active && source.active) {
         targetPatch.active = true;
+        hasTargetPatch = true;
+      }
+      const mergedGroups = normalizePlayerGroups([
+        ...target.groups,
+        ...source.groups,
+      ]);
+      if (!arraysEqual(mergedGroups, normalizePlayerGroups(target.groups))) {
+        targetPatch.groups =
+          mergedGroups.length > 0 ? mergedGroups : deleteField();
         hasTargetPatch = true;
       }
       if (hasTargetPatch) {

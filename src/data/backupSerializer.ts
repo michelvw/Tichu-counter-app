@@ -2,6 +2,7 @@ import {
   AppPreferences,
   FinalScores,
   Game,
+  normalizePlayerGroups,
   parseGameMode,
   parseRankingMetric,
   parseSessionStatus,
@@ -37,6 +38,7 @@ interface TichuBackupJson {
     active?: boolean;
     createdAt: number;
     statsResetAt?: number | null;
+    groups?: string[];
   }>;
   sessions: Array<{
     id: string;
@@ -98,13 +100,17 @@ export function encodeBackup(
       quickTeamAName: preferences.quickTeamAName,
       quickTeamBName: preferences.quickTeamBName,
     },
-    players: players.map((p) => ({
-      id: p.id,
-      name: p.name,
-      active: p.active,
-      createdAt: p.createdAt,
-      statsResetAt: p.statsResetAt,
-    })),
+    players: players.map((p) => {
+      const cleanGroups = normalizePlayerGroups(p.groups);
+      return {
+        id: p.id,
+        name: p.name,
+        active: p.active,
+        createdAt: p.createdAt,
+        statsResetAt: p.statsResetAt,
+        ...(cleanGroups.length > 0 ? { groups: cleanGroups } : {}),
+      };
+    }),
     sessions: sessions.map((s) => ({
       id: s.id,
       status: s.status,
@@ -188,6 +194,7 @@ export function decodeBackup(json: string): DecodedBackup {
       ownerUid: "",
       linkedUid: null,
       linkedLabel: null,
+      groups: normalizePlayerGroups(p.groups),
     })),
     sessions: rawSessions.map((s) => ({
       id: s.id,

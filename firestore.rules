@@ -59,6 +59,7 @@ service cloud.firestore {
         (!('linkedLabel' in data) || (data.linkedLabel is string && data.linkedLabel.size() <= 80)) &&
         (!('statsResetAt' in data) || (data.statsResetAt is int && data.statsResetAt >= 0)) &&
         (!('lastClaimCode' in data) || (data.lastClaimCode is string && isValidId(data.lastClaimCode))) &&
+        (!('groups' in data) || (data.groups is list && data.groups.size() <= 10 && (data.groups.size() == 0 || (data.groups[0] is string && data.groups[0].size() >= 1 && data.groups[0].size() <= 40)))) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -213,7 +214,7 @@ service cloud.firestore {
         incoming().keys().hasOnly([
           'ownerUid', 'memberUids', 'name', 'active', 'createdAtMs',
           'linkedUid', 'linkedLabel', 'statsResetAt', 'lastClaimCode',
-          'createdAt', 'updatedAt'
+          'groups', 'createdAt', 'updatedAt'
         ]) &&
         (!('linkedUid' in incoming()) || incoming().linkedUid == request.auth.uid) &&
         isValidPlayer(incoming());
@@ -224,12 +225,12 @@ service cloud.firestore {
         incoming().ownerUid == existing().ownerUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().createdAtMs == existing().createdAtMs && (
-          // Action 1: Owner updates roster info, archive status, stats reset, or unlinks/self-links
+          // Action 1: Owner updates roster info, groups, archive status, stats reset, or unlinks/self-links
           (
             existing().ownerUid == request.auth.uid &&
             (!('linkedUid' in incoming()) || incoming().linkedUid == existing().get('linkedUid', null) || incoming().linkedUid == request.auth.uid) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'active', 'statsResetAt', 'linkedUid', 'linkedLabel', 'memberUids', 'updatedAt'
+              'name', 'active', 'groups', 'statsResetAt', 'linkedUid', 'linkedLabel', 'memberUids', 'updatedAt'
             ])
           ) ||
           // Action 2: Linked user unlinks themselves

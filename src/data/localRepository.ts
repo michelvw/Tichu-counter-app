@@ -16,6 +16,8 @@ import {
   Game,
   Lineup,
   LiveShare,
+  MAX_GROUP_NAME_LENGTH,
+  normalizePlayerGroups,
   Player,
   PlayerInvite,
   RankingMetricId,
@@ -64,7 +66,10 @@ export function readLocalGuestTables(): {
   games: Game[];
 } {
   return {
-    players: readJsonArray<Player>(PLAYERS_KEY),
+    players: readJsonArray<Player>(PLAYERS_KEY).map((p) => ({
+      ...p,
+      groups: normalizePlayerGroups(p.groups),
+    })),
     sessions: readJsonArray<Session>(SESSIONS_KEY),
     games: readJsonArray<Game>(GAMES_KEY),
   };
@@ -95,10 +100,15 @@ export class LocalTichuRepository implements TichuRepository {
   }
 
   private getPlayers(): Player[] {
-    return readJsonArray<Player>(PLAYERS_KEY).sort((a, b) => {
-      if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
-      return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
-    });
+    return readJsonArray<Player>(PLAYERS_KEY)
+      .map((p) => ({
+        ...p,
+        groups: normalizePlayerGroups(p.groups),
+      }))
+      .sort((a, b) => {
+        if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+        return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+      });
   }
 
   private savePlayers(players: Player[]) {
@@ -209,7 +219,7 @@ export class LocalTichuRepository implements TichuRepository {
 
   // ---- Players ----
 
-  async addPlayer(rawName: string): Promise<Player> {
+  async addPlayer(rawName: string, groups: string[] = []): Promise<Player> {
     const name = rawName.trim();
     if (!name) throw new Error("Player name can't be empty.");
     if (name.length > 60) {
@@ -224,6 +234,7 @@ export class LocalTichuRepository implements TichuRepository {
       ownerUid: "",
       linkedUid: null,
       linkedLabel: null,
+      groups: normalizePlayerGroups(groups),
     };
     const players = this.getPlayers();
     players.push(player);
@@ -244,6 +255,64 @@ export class LocalTichuRepository implements TichuRepository {
     players[idx] = { ...players[idx], name };
     this.savePlayers(players);
     this.emit();
+  }
+
+  async setPlayerGroups(id: string, groups: string[]): Promise<void> {
+    const players = this.getPlayers();
+    const idx = players.findIndex((p) => p.id === id);
+    if (idx === -1) throw new Error("Player not found.");
+    players[idx] = { ...players[idx], groups: normalizePlayerGroups(groups) };
+    this.savePlayers(players);
+    this.emit();
+  }
+
+  async renamePlayerGroup(oldName: string, newName: string): Promise<void> {
+    const oldTrimmed = oldName.trim();
+    const nextTrimmed = newName.trim();
+    if (!oldTrimmed || !nextTrimmed) {
+      throw new Error("Group name can't be empty.");
+    }
+    if (nextTrimmed.length > MAX_GROUP_NAME_LENGTH) {
+      throw new Error(
+        `Group name must be ${MAX_GROUP_NAME_LENGTH} characters or less.`
+      );
+    }
+    const oldKey = oldTrimmed.toLowerCase();
+    const players = this.getPlayers();
+    let changed = false;
+    const updated = players.map((p) => {
+      if (!p.groups.some((g) => g.toLowerCase() === oldKey)) return p;
+      changed = true;
+      return {
+        ...p,
+        groups: normalizePlayerGroups(
+          p.groups.map((g) => (g.toLowerCase() === oldKey ? nextTrimmed : g))
+        ),
+      };
+    });
+    if (changed) {
+      this.savePlayers(updated);
+      this.emit();
+    }
+  }
+
+  async deletePlayerGroup(groupName: string): Promise<void> {
+    const targetKey = groupName.trim().toLowerCase();
+    if (!targetKey) return;
+    const players = this.getPlayers();
+    let changed = false;
+    const updated = players.map((p) => {
+      if (!p.groups.some((g) => g.toLowerCase() === targetKey)) return p;
+      changed = true;
+      return {
+        ...p,
+        groups: p.groups.filter((g) => g.toLowerCase() !== targetKey),
+      };
+    });
+    if (changed) {
+      this.savePlayers(updated);
+      this.emit();
+    }
   }
 
   async setPlayerActive(id: string, active: boolean): Promise<void> {
@@ -354,11 +423,19 @@ export class LocalTichuRepository implements TichuRepository {
         dealerPlayerId: r.dealerPlayerId ? replaceId(r.dealerPlayerId) : null,
       })),
     }));
+    const mergedGroups = normalizePlayerGroups([
+      ...target.groups,
+      ...source.groups,
+    ]);
     const updatedPlayers = players
       .filter((p) => p.id !== sourcePlayerId)
       .map((p) =>
-        p.id === targetPlayerId && !p.active && source.active
-          ? { ...p, active: true }
+        p.id === targetPlayerId
+          ? {
+              ...p,
+              active: p.active || source.active,
+              groups: mergedGroups,
+            }
           : p
       );
 
