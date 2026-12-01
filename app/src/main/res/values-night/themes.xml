@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.TichuCounter" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">#111B16</item>
+        <item name="android:statusBarColor">#103C2D</item>
+        <item name="android:navigationBarColor">#103C2D</item>
+    </style>
+</resources>

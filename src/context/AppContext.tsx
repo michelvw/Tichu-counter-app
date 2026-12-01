@@ -182,7 +182,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [snapshot.streamError, repository, showToast]);
 
-  // Apply theme mode to <html> element
+  // Apply theme mode to <html> element, PWA theme-color meta tag, and Android APK bars
   useEffect(() => {
     const mode = snapshot.preferences.themeMode;
     const apply = () => {
@@ -192,6 +192,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const shouldDark =
         mode === "dark" || (mode === "system" && prefersDark);
       document.documentElement.classList.toggle("dark", shouldDark);
+
+      const barColor = shouldDark ? "#103C2D" : "#104832";
+      const metaTheme = document.querySelector('meta[name="theme-color"]');
+      if (metaTheme) {
+        metaTheme.setAttribute("content", barColor);
+      }
+
+      const win = window as unknown as {
+        AndroidAuthBridge?: { setSystemBarTheme?: (isDark: boolean) => void };
+      };
+      win.AndroidAuthBridge?.setSystemBarTheme?.(shouldDark);
     };
     apply();
 

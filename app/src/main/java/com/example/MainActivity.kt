@@ -3,11 +3,13 @@ package com.example
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -39,6 +41,7 @@ import java.io.IOException
 
 class MainActivity : Activity() {
 
+    private lateinit var rootContainer: FrameLayout
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var backCallback: OnBackInvokedCallback? = null
@@ -49,21 +52,23 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val container = FrameLayout(this).apply {
+        rootContainer = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
+            setBackgroundColor(Color.parseColor("#104832"))
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
-            container.setOnApplyWindowInsetsListener { view, insets ->
+            rootContainer.setOnApplyWindowInsetsListener { view, insets ->
                 val sysBars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
                 view.setPadding(sysBars.left, sysBars.top, sysBars.right, sysBars.bottom)
                 insets
             }
         }
+        applySystemBarTheme(false)
 
         webView = WebView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -126,8 +131,8 @@ class MainActivity : Activity() {
             }
         }
 
-        container.addView(webView)
-        setContentView(container)
+        rootContainer.addView(webView)
+        setContentView(rootContainer)
 
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState)
@@ -221,6 +226,27 @@ class MainActivity : Activity() {
                     // Best-effort clear on sign-out
                 }
             }
+        }
+
+        @JavascriptInterface
+        fun setSystemBarTheme(isDark: Boolean) {
+            activityScope.launch {
+                applySystemBarTheme(isDark)
+            }
+        }
+    }
+
+    private fun applySystemBarTheme(isDark: Boolean) {
+        val barColor = Color.parseColor(if (isDark) "#103C2D" else "#104832")
+        if (::rootContainer.isInitialized) {
+            rootContainer.setBackgroundColor(barColor)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.setSystemBarsAppearance(
+                0,
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            )
         }
     }
 

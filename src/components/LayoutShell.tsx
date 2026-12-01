@@ -52,7 +52,7 @@ export function TichuTopBar({
   trailingActions,
 }: TichuTopBarProps) {
   return (
-    <header className="sticky top-0 z-30 w-full bg-nav-bg text-white shadow-sm">
+    <header className="sticky top-0 z-30 w-full bg-nav-bg text-white shadow-sm pt-[env(safe-area-inset-top)]">
       <div className="h-[60px] px-2 sm:px-3 flex items-center gap-1">
         {onBack && (
           <button
@@ -142,7 +142,7 @@ export function AppShell({
         {showBottomNav && (
           <nav
             aria-label="Bottom navigation"
-            className="md:hidden sticky bottom-0 z-30 bg-nav-bg text-white border-t border-black/15"
+            className="md:hidden sticky bottom-0 z-30 bg-nav-bg text-white border-t border-black/15 pb-[env(safe-area-inset-bottom)]"
           >
             <div className="grid grid-cols-3 h-16">
               {TAB_ITEMS.map((item) => {

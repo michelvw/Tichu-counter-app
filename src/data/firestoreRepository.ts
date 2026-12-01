@@ -2100,26 +2100,40 @@ export class FirestoreTichuRepository implements TichuRepository {
 
   async setThemeMode(mode: ThemeMode): Promise<void> {
     preferencesStore.setThemeMode(mode);
-    await this.updateUserField("themeMode", mode);
+    this.preferences = { ...this.preferences, themeMode: mode };
+    this.emit();
+    try {
+      await this.updateUserField("themeMode", mode);
+    } catch {
+      // Keep local theme choice applied even if offline or before cloud doc syncs
+    }
   }
 
   async setChipsVisible(visible: boolean): Promise<void> {
     preferencesStore.setChipsVisible(visible);
+    this.preferences = { ...this.preferences, chipsVisible: visible };
+    this.emit();
     await this.updateUserField("chipsVisible", visible);
   }
 
   async dismissModeHint(): Promise<void> {
     preferencesStore.setModeHintDismissed(true);
+    this.preferences = { ...this.preferences, modeHintDismissed: true };
+    this.emit();
     await this.updateUserField("modeHintDismissed", true);
   }
 
   async setPlayersRankingSort(metric: RankingMetricId): Promise<void> {
     preferencesStore.setPlayersRankingSort(metric);
+    this.preferences = { ...this.preferences, playersRankingSort: metric };
+    this.emit();
     await this.updateUserField("playersRankingSort", metric);
   }
 
   async setSessionRankingSort(metric: RankingMetricId): Promise<void> {
     preferencesStore.setSessionRankingSort(metric);
+    this.preferences = { ...this.preferences, sessionRankingSort: metric };
+    this.emit();
     await this.updateUserField("sessionRankingSort", metric);
   }
 

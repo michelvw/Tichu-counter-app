@@ -26,9 +26,10 @@ export default defineConfig({
         short_name: "Tichu",
         description:
           "Tabletop scorekeeper for Tichu with Quick Game, 4/5/6-player Sessions, cumulative charts, and player stats.",
-        theme_color: "#b91c1c",
-        background_color: "#fbf7f2",
-        display: "standalone",
+        theme_color: "#104832",
+        background_color: "#F2F0E8",
+        display: "fullscreen",
+        display_override: ["fullscreen", "standalone"],
         start_url: base,
         scope: base,
         icons: [

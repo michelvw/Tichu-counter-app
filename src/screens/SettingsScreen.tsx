@@ -366,24 +366,48 @@ export function SettingsScreen() {
           {/* Appearance section */}
           <section className="rounded-2xl bg-surface border border-line p-4 space-y-2">
             <h2 className="text-base font-bold text-ink">Appearance</h2>
-            <div className="space-y-1">
-              {THEME_MODES.map((mode) => (
-                <label
-                  key={mode.key}
-                  className="min-h-12 px-2 rounded-xl flex items-center gap-3 hover:bg-surface2/60 cursor-pointer"
-                >
-                  <input
-                    type="radio"
-                    name="themeMode"
-                    checked={themeMode === mode.key}
-                    onChange={() => void repository.setThemeMode(mode.key)}
-                    className="w-4 h-4 accent-brand cursor-pointer"
-                  />
-                  <span className="text-sm sm:text-base text-ink">
-                    {mode.label}
-                  </span>
-                </label>
-              ))}
+            <div role="radiogroup" aria-label="Appearance" className="space-y-1">
+              {THEME_MODES.map((mode) => {
+                const selected = themeMode === mode.key;
+                return (
+                  <button
+                    key={mode.key}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={async () => {
+                      consumeStatus();
+                      try {
+                        await repository.setThemeMode(mode.key);
+                      } catch (err) {
+                        showFeedback(
+                          err instanceof Error
+                            ? err.message
+                            : "Could not save appearance setting.",
+                          true
+                        );
+                      }
+                    }}
+                    className={`w-full min-h-12 px-3 rounded-xl flex items-center gap-3 text-left transition-colors cursor-pointer ${
+                      selected
+                        ? "bg-brand/10 text-ink font-semibold"
+                        : "hover:bg-surface2/60 text-ink"
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${
+                        selected ? "border-brand" : "border-line-strong"
+                      }`}
+                    >
+                      {selected && (
+                        <span className="w-2.5 h-2.5 rounded-full bg-brand" />
+                      )}
+                    </span>
+                    <span className="text-sm sm:text-base">{mode.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </section>
 
