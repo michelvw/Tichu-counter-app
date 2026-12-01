@@ -4,6 +4,7 @@ import {
   History,
   Pause,
   Play,
+  Radio,
   Square,
   Users,
 } from "lucide-react";
@@ -11,6 +12,7 @@ import { ConfirmActionDialog } from "../components/ConfirmActionDialog";
 import { EmptyStateCard } from "../components/EmptyStateCard";
 import { TichuTopBar, TopBarLabeledAction } from "../components/LayoutShell";
 import { LineupPreviewSection } from "../components/LineupPreviewSection";
+import { LiveShareDialog } from "../components/LiveShareDialog";
 import { useAppContext } from "../context/AppContext";
 import {
   isValidLineupFor,
@@ -38,6 +40,7 @@ export function SessionsScreen() {
   const [previewSignature, setPreviewSignature] = useState<string | null>(null);
   const [swapFirstPlayerId, setSwapFirstPlayerId] = useState<string | null>(null);
   const [showEndSessionDialog, setShowEndSessionDialog] = useState(false);
+  const [showLiveShareDialog, setShowLiveShareDialog] = useState(false);
 
   const uid = repository.currentUserId;
 
@@ -237,6 +240,12 @@ export function SessionsScreen() {
         onDismiss={() => setShowEndSessionDialog(false)}
       />
 
+      <LiveShareDialog
+        open={showLiveShareDialog}
+        onDismiss={() => setShowLiveShareDialog(false)}
+        isSessionContext
+      />
+
       <TichuTopBar
         title="Sessions"
         trailingActions={
@@ -384,6 +393,23 @@ export function SessionsScreen() {
                   <BarChart3 className="w-4 h-4" />
                   <span>View details</span>
                 </button>
+
+                {isActiveHost && (
+                  <button
+                    type="button"
+                    onClick={() => setShowLiveShareDialog(true)}
+                    className={`min-h-12 px-4 rounded-xl border text-sm font-semibold flex items-center gap-2 cursor-pointer ${
+                      snapshot.activeLiveShare
+                        ? "border-brand bg-brand/10 text-brand"
+                        : "border-line-strong text-ink hover:bg-surface2"
+                    }`}
+                  >
+                    <Radio className="w-4 h-4" />
+                    <span>
+                      {snapshot.activeLiveShare ? "Live link" : "Share live"}
+                    </span>
+                  </button>
+                )}
 
                 {isActiveHost && (
                   <button

@@ -1,15 +1,20 @@
 import {
+  deleteField,
   DocumentData,
   DocumentSnapshot,
   FieldValue,
   serverTimestamp,
+  Timestamp,
+  UpdateData,
 } from "firebase/firestore";
 import {
   AppPreferences,
   DEFAULT_PREFERENCES,
   FinalScores,
   Game,
+  LiveShare,
   parseGameMode,
+  parseLiveShareStatus,
   parseRankingMetric,
   parseSessionStatus,
   parseThemeMode,
@@ -559,6 +564,263 @@ export function gameFromSnapshot(
     ownerUid: typeof data.ownerUid === "string" ? data.ownerUid : "",
     participantUids: asStringList(data.participantUids),
     playerNames: asStringMap(data.playerNames),
+  };
+}
+
+// ---- LiveShare ----
+
+export function liveShareToCreateMap(
+  share: LiveShare
+): Record<string, unknown> {
+  const map: Record<string, unknown> = {
+    ownerUid: share.ownerUid,
+    gameId: share.gameId,
+    status: share.status === "ended" ? "live" : share.status,
+    mode: share.mode,
+    winThreshold: Math.min(100000, Math.max(1, Math.trunc(share.winThreshold))),
+    teamAName: (share.teamAName.trim() || "Team A").slice(0, 60),
+    teamBName: (share.teamBName.trim() || "Team B").slice(0, 60),
+    team0: (share.teams[0] ?? []).slice(0, 2),
+    team1: (share.teams[1] ?? []).slice(0, 2),
+    team2: (share.teams[2] ?? []).slice(0, 2),
+    fixedTeam: share.fixedTeam.slice(0, 2),
+    pool: share.pool.slice(0, 3),
+    pendingNextGame: Boolean(share.pendingNextGame),
+    rounds: roundsToMaps(share.rounds),
+    startedAtMs: Math.max(0, Math.trunc(share.startedAt)),
+    expiresAtMs: Math.max(1, Math.trunc(share.expiresAtMs)),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (share.sessionId && isValidDocId(share.sessionId)) {
+    map.sessionId = share.sessionId;
+  }
+  if (share.gameNumber != null && share.gameNumber >= 1) {
+    map.gameNumber = Math.min(1000, Math.max(1, Math.trunc(share.gameNumber)));
+  }
+  if (share.teamCName && share.teamCName.trim()) {
+    map.teamCName = share.teamCName.trim().slice(0, 60);
+  }
+  if (share.firstRestingTeam != null) {
+    map.firstRestingTeam = Math.min(
+      2,
+      Math.max(0, Math.trunc(share.firstRestingTeam))
+    );
+  }
+  if (
+    share.winner &&
+    (share.winner === "A" ||
+      share.winner === "B" ||
+      share.winner === "C" ||
+      share.winner === "tie")
+  ) {
+    map.winner = share.winner;
+  }
+  if (share.finalScores) {
+    map.finalScores = finalScoresToMap(share.finalScores);
+  }
+  if (share.nextDealerName && share.nextDealerName.trim()) {
+    map.nextDealerName = share.nextDealerName.trim().slice(0, 60);
+  }
+  if (share.sittingOutName && share.sittingOutName.trim()) {
+    map.sittingOutName = share.sittingOutName.trim().slice(0, 60);
+  }
+  const cleanNames = sanitizePlayerNamesMap(share.playerNames);
+  if (Object.keys(cleanNames).length > 0) {
+    map.playerNames = cleanNames;
+  }
+  if (share.endedAt != null && share.endedAt >= 0) {
+    map.endedAtMs = Math.trunc(share.endedAt);
+  }
+  return map;
+}
+
+export function liveShareToUpdateMap(
+  share: LiveShare
+): UpdateData<DocumentData> {
+  const cleanNames = sanitizePlayerNamesMap(share.playerNames);
+  const patch: UpdateData<DocumentData> = {
+    gameId: share.gameId,
+    status: share.status === "ended" ? "live" : share.status,
+    mode: share.mode,
+    gameNumber:
+      share.gameNumber != null && share.gameNumber >= 1
+        ? Math.min(1000, Math.max(1, Math.trunc(share.gameNumber)))
+        : deleteField(),
+    winThreshold: Math.min(100000, Math.max(1, Math.trunc(share.winThreshold))),
+    teamAName: (share.teamAName.trim() || "Team A").slice(0, 60),
+    teamBName: (share.teamBName.trim() || "Team B").slice(0, 60),
+    teamCName:
+      share.teamCName && share.teamCName.trim()
+        ? share.teamCName.trim().slice(0, 60)
+        : deleteField(),
+    team0: (share.teams[0] ?? []).slice(0, 2),
+    team1: (share.teams[1] ?? []).slice(0, 2),
+    team2: (share.teams[2] ?? []).slice(0, 2),
+    fixedTeam: share.fixedTeam.slice(0, 2),
+    pool: share.pool.slice(0, 3),
+    firstRestingTeam:
+      share.firstRestingTeam != null
+        ? Math.min(2, Math.max(0, Math.trunc(share.firstRestingTeam)))
+        : deleteField(),
+    winner:
+      share.winner &&
+      (share.winner === "A" ||
+        share.winner === "B" ||
+        share.winner === "C" ||
+        share.winner === "tie")
+        ? share.winner
+        : deleteField(),
+    pendingNextGame: Boolean(share.pendingNextGame),
+    finalScores: share.finalScores
+      ? finalScoresToMap(share.finalScores)
+      : deleteField(),
+    nextDealerName:
+      share.nextDealerName && share.nextDealerName.trim()
+        ? share.nextDealerName.trim().slice(0, 60)
+        : deleteField(),
+    sittingOutName:
+      share.sittingOutName && share.sittingOutName.trim()
+        ? share.sittingOutName.trim().slice(0, 60)
+        : deleteField(),
+    playerNames:
+      Object.keys(cleanNames).length > 0 ? cleanNames : deleteField(),
+    rounds: roundsToMaps(share.rounds),
+    startedAtMs: Math.max(0, Math.trunc(share.startedAt)),
+    endedAtMs:
+      share.endedAt != null && share.endedAt >= 0
+        ? Math.trunc(share.endedAt)
+        : deleteField(),
+    expiresAtMs: Math.max(1, Math.trunc(share.expiresAtMs)),
+    updatedAt: serverTimestamp(),
+  };
+  return patch;
+}
+
+export function liveShareFromSnapshot(
+  snap: DocumentSnapshot<DocumentData>
+): LiveShare | null {
+  const data = snap.data({ serverTimestamps: "estimate" });
+  if (!data) return null;
+  const mode = parseGameMode(
+    typeof data.mode === "string" ? data.mode : undefined
+  );
+  const team0 = asStringList(data.team0);
+  const team1 = asStringList(data.team1);
+  const team2 = asStringList(data.team2);
+  const teams =
+    mode === "threeTeams"
+      ? [team0, team1, team2].filter((t) => t.length > 0)
+      : mode === "fixed"
+        ? [team0, team1].filter((t) => t.length > 0)
+        : [];
+
+  const fsRaw = data.finalScores as Record<string, unknown> | undefined;
+  const finalScores: FinalScores | null = fsRaw
+    ? {
+        teamA: typeof fsRaw.teamA === "number" ? fsRaw.teamA : 0,
+        teamB: typeof fsRaw.teamB === "number" ? fsRaw.teamB : 0,
+        teamC: typeof fsRaw.teamC === "number" ? fsRaw.teamC : null,
+      }
+    : null;
+
+  const gameId = typeof data.gameId === "string" ? data.gameId : "";
+  const rounds: RoundRecord[] = Array.isArray(data.rounds)
+    ? data.rounds
+        .map((raw, idx): RoundRecord | null => {
+          if (!raw || typeof raw !== "object") return null;
+          const m = raw as Record<string, unknown>;
+          const active = asIntList(m.activeTeams);
+          return {
+            id: idx + 1,
+            gameId,
+            roundNumber:
+              typeof m.roundNumber === "number" ? m.roundNumber : idx + 1,
+            scores: asIntList(m.scores),
+            activeTeams: active.length > 0 ? active : [0, 1],
+            tichuMods: asIntList(m.tichuMods),
+            doubleWins: asBooleanList(m.doubleWins),
+            sittingOutPlayerId:
+              typeof m.sittingOutPlayerId === "string" &&
+              m.sittingOutPlayerId.trim()
+                ? m.sittingOutPlayerId
+                : null,
+            dealerPlayerId:
+              typeof m.dealerPlayerId === "string" && m.dealerPlayerId.trim()
+                ? m.dealerPlayerId
+                : null,
+          };
+        })
+        .filter((x): x is RoundRecord => x !== null)
+        .sort((a, b) => a.roundNumber - b.roundNumber)
+    : [];
+
+  let updatedAtMs: number | null = null;
+  if (data.updatedAt instanceof Timestamp) {
+    updatedAtMs = data.updatedAt.toMillis();
+  } else if (
+    data.updatedAt &&
+    typeof data.updatedAt === "object" &&
+    "toMillis" in data.updatedAt &&
+    typeof (data.updatedAt as { toMillis?: unknown }).toMillis === "function"
+  ) {
+    updatedAtMs = (data.updatedAt as { toMillis: () => number }).toMillis();
+  }
+
+  return {
+    id: snap.id,
+    ownerUid: typeof data.ownerUid === "string" ? data.ownerUid : "",
+    gameId,
+    sessionId:
+      typeof data.sessionId === "string" && data.sessionId.trim()
+        ? data.sessionId
+        : null,
+    status: parseLiveShareStatus(
+      typeof data.status === "string" ? data.status : undefined
+    ),
+    mode,
+    gameNumber: typeof data.gameNumber === "number" ? data.gameNumber : null,
+    winThreshold:
+      typeof data.winThreshold === "number" && data.winThreshold >= 1
+        ? data.winThreshold
+        : 500,
+    teamAName:
+      typeof data.teamAName === "string" && data.teamAName.trim()
+        ? data.teamAName
+        : "Team A",
+    teamBName:
+      typeof data.teamBName === "string" && data.teamBName.trim()
+        ? data.teamBName
+        : "Team B",
+    teamCName:
+      typeof data.teamCName === "string" && data.teamCName.trim()
+        ? data.teamCName
+        : null,
+    teams,
+    fixedTeam: asStringList(data.fixedTeam),
+    pool: asStringList(data.pool),
+    firstRestingTeam:
+      typeof data.firstRestingTeam === "number" ? data.firstRestingTeam : null,
+    winner:
+      typeof data.winner === "string" && data.winner.trim()
+        ? data.winner
+        : null,
+    pendingNextGame: Boolean(data.pendingNextGame),
+    finalScores,
+    nextDealerName:
+      typeof data.nextDealerName === "string" && data.nextDealerName.trim()
+        ? data.nextDealerName
+        : null,
+    sittingOutName:
+      typeof data.sittingOutName === "string" && data.sittingOutName.trim()
+        ? data.sittingOutName
+        : null,
+    playerNames: asStringMap(data.playerNames),
+    rounds,
+    startedAt: typeof data.startedAtMs === "number" ? data.startedAtMs : 0,
+    endedAt: typeof data.endedAtMs === "number" ? data.endedAtMs : null,
+    expiresAtMs: typeof data.expiresAtMs === "number" ? data.expiresAtMs : 0,
+    updatedAtMs,
   };
 }
 

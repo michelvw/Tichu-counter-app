@@ -171,6 +171,61 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "LiveShare": {
+      "title": "LiveShare",
+      "description": "Public read-only live scoreboard mirror for a game or session, readable by anyone with the unguessable share token URL.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "description": "Firebase Auth UID of the host sharing the game." },
+        "gameId": { "type": "string", "description": "Currently mirrored game document ID." },
+        "sessionId": { "type": "string", "description": "Optional session document ID when sharing a session." },
+        "status": { "type": "string", "enum": ["live", "paused", "ended"] },
+        "mode": { "type": "string", "enum": ["quick", "fixed", "rotation", "threeTeams"] },
+        "gameNumber": { "type": "integer", "description": "1-based game number within a session." },
+        "winThreshold": { "type": "integer", "description": "Target points to win the game." },
+        "teamAName": { "type": "string", "maxLength": 60 },
+        "teamBName": { "type": "string", "maxLength": 60 },
+        "teamCName": { "type": "string", "maxLength": 60 },
+        "team0": { "type": "array" },
+        "team1": { "type": "array" },
+        "team2": { "type": "array" },
+        "fixedTeam": { "type": "array" },
+        "pool": { "type": "array" },
+        "firstRestingTeam": { "type": "integer" },
+        "winner": { "type": "string", "enum": ["A", "B", "C", "tie"] },
+        "pendingNextGame": { "type": "boolean" },
+        "finalScores": { "type": "object" },
+        "nextDealerName": { "type": "string", "maxLength": 60 },
+        "sittingOutName": { "type": "string", "maxLength": 60 },
+        "playerNames": { "type": "object", "description": "Display names for players in this game (no emails or UIDs)." },
+        "rounds": { "type": "array" },
+        "startedAtMs": { "type": "integer" },
+        "endedAtMs": { "type": "integer" },
+        "expiresAtMs": { "type": "integer", "description": "Epoch millis after which the public share link expires." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "ownerUid",
+        "gameId",
+        "status",
+        "mode",
+        "winThreshold",
+        "teamAName",
+        "teamBName",
+        "team0",
+        "team1",
+        "team2",
+        "fixedTeam",
+        "pool",
+        "pendingNextGame",
+        "rounds",
+        "startedAtMs",
+        "expiresAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -193,6 +248,10 @@
     "/games/{gameId}": {
       "schema": { "$ref": "#/entities/Game" },
       "description": "Tichu games and round histories."
+    },
+    "/liveShares/{shareId}": {
+      "schema": { "$ref": "#/entities/LiveShare" },
+      "description": "Public read-only live scoreboard shares keyed by unguessable share token."
     }
   }
 }

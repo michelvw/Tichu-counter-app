@@ -21,6 +21,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidShareToken(id) {
+      return isValidId(id) && id.size() >= 16 && id.size() <= 64;
+    }
+
     function isValidTimestamp(ts) {
       return ts is timestamp && ts <= request.time;
     }
@@ -128,6 +132,37 @@ service cloud.firestore {
         data.rounds is list && data.rounds.size() <= 500 &&
         (!('playerNames' in data) || (data.playerNames is map && data.playerNames.size() <= 10)) &&
         (!('lastLinkedPlayerId' in data) || (data.lastLinkedPlayerId is string && isValidId(data.lastLinkedPlayerId))) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLiveShare(data) {
+      return data.ownerUid is string && isValidId(data.ownerUid) &&
+        data.gameId is string && isValidId(data.gameId) &&
+        (!('sessionId' in data) || (data.sessionId is string && isValidId(data.sessionId))) &&
+        data.status in ['live', 'paused', 'ended'] &&
+        data.mode in ['quick', 'fixed', 'rotation', 'threeTeams'] &&
+        (!('gameNumber' in data) || (data.gameNumber is int && data.gameNumber >= 1 && data.gameNumber <= 1000)) &&
+        data.winThreshold is int && data.winThreshold >= 1 && data.winThreshold <= 100000 &&
+        data.teamAName is string && data.teamAName.size() >= 1 && data.teamAName.size() <= 60 &&
+        data.teamBName is string && data.teamBName.size() >= 1 && data.teamBName.size() <= 60 &&
+        (!('teamCName' in data) || (data.teamCName is string && data.teamCName.size() >= 1 && data.teamCName.size() <= 60)) &&
+        data.team0 is list && data.team0.size() <= 2 && (data.team0.size() == 0 || data.team0[0] is string) &&
+        data.team1 is list && data.team1.size() <= 2 && (data.team1.size() == 0 || data.team1[0] is string) &&
+        data.team2 is list && data.team2.size() <= 2 && (data.team2.size() == 0 || data.team2[0] is string) &&
+        data.fixedTeam is list && data.fixedTeam.size() <= 2 && (data.fixedTeam.size() == 0 || data.fixedTeam[0] is string) &&
+        data.pool is list && data.pool.size() <= 3 && (data.pool.size() == 0 || data.pool[0] is string) &&
+        (!('firstRestingTeam' in data) || (data.firstRestingTeam is int && data.firstRestingTeam >= 0 && data.firstRestingTeam <= 2)) &&
+        (!('winner' in data) || (data.winner is string && data.winner in ['A', 'B', 'C', 'tie'])) &&
+        data.pendingNextGame is bool &&
+        (!('finalScores' in data) || (data.finalScores is map && data.finalScores.teamA is int && data.finalScores.teamB is int && (!('teamC' in data.finalScores) || data.finalScores.teamC is int))) &&
+        (!('nextDealerName' in data) || (data.nextDealerName is string && data.nextDealerName.size() >= 1 && data.nextDealerName.size() <= 60)) &&
+        (!('sittingOutName' in data) || (data.sittingOutName is string && data.sittingOutName.size() >= 1 && data.sittingOutName.size() <= 60)) &&
+        (!('playerNames' in data) || (data.playerNames is map && data.playerNames.size() <= 10)) &&
+        data.rounds is list && data.rounds.size() <= 500 &&
+        data.startedAtMs is int && data.startedAtMs >= 0 &&
+        (!('endedAtMs' in data) || (data.endedAtMs is int && data.endedAtMs >= 0)) &&
+        data.expiresAtMs is int && data.expiresAtMs > 0 &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -384,6 +419,83 @@ service cloud.firestore {
         );
 
       allow delete: if isSignedIn() && isValidId(gameId) && existing().ownerUid == request.auth.uid;
+    }
+
+    match /liveShares/{shareId} {
+      // Single-document read by unguessable share token (no login required) while unexpired, or by owner
+      allow get: if isValidShareToken(shareId) && (
+        existing().expiresAtMs > request.time.toMillis() ||
+        (isSignedIn() && existing().ownerUid == request.auth.uid)
+      );
+
+      // Listing strictly restricted to the signed-in host's own shares (no public enumeration)
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidShareToken(shareId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().status in ['live', 'paused'] &&
+        incoming().keys().hasAll([
+          'ownerUid', 'gameId', 'status', 'mode', 'winThreshold',
+          'teamAName', 'teamBName', 'team0', 'team1', 'team2',
+          'fixedTeam', 'pool', 'pendingNextGame', 'rounds',
+          'startedAtMs', 'expiresAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'ownerUid', 'gameId', 'sessionId', 'status', 'mode', 'gameNumber',
+          'winThreshold', 'teamAName', 'teamBName', 'teamCName',
+          'team0', 'team1', 'team2', 'fixedTeam', 'pool', 'firstRestingTeam',
+          'winner', 'pendingNextGame', 'finalScores', 'nextDealerName',
+          'sittingOutName', 'playerNames', 'rounds', 'startedAtMs',
+          'endedAtMs', 'expiresAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidLiveShare(incoming()) &&
+        exists(/databases/$(database)/documents/games/$(incoming().gameId)) &&
+        get(/databases/$(database)/documents/games/$(incoming().gameId)).data.ownerUid == request.auth.uid &&
+        (!('sessionId' in incoming()) || (
+          exists(/databases/$(database)/documents/sessions/$(incoming().sessionId)) &&
+          get(/databases/$(database)/documents/sessions/$(incoming().sessionId)).data.ownerUid == request.auth.uid
+        ));
+
+      allow update: if isSignedIn() &&
+        isValidShareToken(shareId) &&
+        isValidLiveShare(incoming()) &&
+        existing().ownerUid == request.auth.uid &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        existing().status != 'ended' &&
+        (
+          (!('sessionId' in existing()) && !('sessionId' in incoming())) ||
+          (('sessionId' in existing()) && ('sessionId' in incoming()) && incoming().sessionId == existing().sessionId)
+        ) && (
+          // Action 1: Host syncs live game state or transitions to the next game in the same session
+          (
+            incoming().status in ['live', 'paused'] &&
+            (
+              incoming().gameId == existing().gameId ||
+              (
+                exists(/databases/$(database)/documents/games/$(incoming().gameId)) &&
+                get(/databases/$(database)/documents/games/$(incoming().gameId)).data.ownerUid == request.auth.uid
+              )
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'gameId', 'status', 'mode', 'gameNumber', 'winThreshold',
+              'teamAName', 'teamBName', 'teamCName', 'team0', 'team1', 'team2',
+              'fixedTeam', 'pool', 'firstRestingTeam', 'winner', 'pendingNextGame',
+              'finalScores', 'nextDealerName', 'sittingOutName', 'playerNames',
+              'rounds', 'startedAtMs', 'endedAtMs', 'expiresAtMs', 'updatedAt'
+            ])
+          ) ||
+          // Action 2: Host ends live sharing (terminal state)
+          (
+            incoming().status == 'ended' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'endedAtMs', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidShareToken(shareId) && existing().ownerUid == request.auth.uid;
     }
   }
 }

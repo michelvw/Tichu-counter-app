@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
+  Copy,
   Eye,
   LineChart,
   Minus,
@@ -8,19 +9,23 @@ import {
   Pencil,
   Play,
   Plus,
+  Radio,
   RotateCcw,
   Settings,
+  StopCircle,
   Trophy,
   Undo2,
   X,
 } from "lucide-react";
 import { ConfirmActionDialog } from "../components/ConfirmActionDialog";
 import { TichuTopBar, TopBarLabeledAction } from "../components/LayoutShell";
+import { LiveShareDialog } from "../components/LiveShareDialog";
 import {
   ThreeTeamSummaryItem,
   ThreeTeamSummaryItemCard,
 } from "../components/ThreeTeamSummaryItemCard";
 import { useAppContext } from "../context/AppContext";
+import { buildLiveShareUrl } from "../data/liveShareClient";
 import { getRoundLineup } from "../domain/lineupGenerator";
 import {
   INITIAL_DRAFT,
@@ -274,6 +279,7 @@ export function ScoreboardScreen() {
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showResetDialog, setShowResetDialog] = useState(false);
+  const [showLiveShareDialog, setShowLiveShareDialog] = useState(false);
 
   const viewModel = useMemo(() => {
     const sessionGame = snapshot.currentSessionGame;
@@ -692,6 +698,34 @@ export function ScoreboardScreen() {
 
   const reserveSubtitleSlot = Boolean(viewModel.teamBSittingOutText);
 
+  const activeLiveShare = !viewModel.isReadOnlyHostView
+    ? snapshot.activeLiveShare
+    : null;
+
+  const handleQuickCopyLiveLink = async () => {
+    if (!activeLiveShare) return;
+    const url = buildLiveShareUrl(activeLiveShare.id);
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast("Live link copied to clipboard.");
+    } catch {
+      setShowLiveShareDialog(true);
+    }
+  };
+
+  const handleQuickStopLiveShare = async () => {
+    if (!activeLiveShare) return;
+    try {
+      await repository.stopLiveShare(activeLiveShare.id);
+      showToast("Live sharing stopped.");
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Could not stop live sharing.",
+        true
+      );
+    }
+  };
+
   return (
     <div className="flex-1 flex flex-col">
       <ConfirmActionDialog
@@ -705,6 +739,12 @@ export function ScoreboardScreen() {
           void handleConfirmReset();
         }}
         onDismiss={() => setShowResetDialog(false)}
+      />
+
+      <LiveShareDialog
+        open={showLiveShareDialog}
+        onDismiss={() => setShowLiveShareDialog(false)}
+        isSessionContext={viewModel.isSessionMode}
       />
 
       <TichuTopBar
@@ -732,6 +772,20 @@ export function ScoreboardScreen() {
         }
         trailingActions={
           <>
+            {!viewModel.isReadOnlyHostView && (
+              <TopBarLabeledAction
+                icon={
+                  <span className="relative flex items-center justify-center">
+                    <Radio className="w-5 h-5" />
+                    {activeLiveShare && (
+                      <span className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-emerald-300 ring-2 ring-nav-bg animate-pulse" />
+                    )}
+                  </span>
+                }
+                label="Live"
+                onClick={() => setShowLiveShareDialog(true)}
+              />
+            )}
             <TopBarLabeledAction
               icon={<LineChart className="w-5 h-5" />}
               label="Scores"
@@ -757,6 +811,39 @@ export function ScoreboardScreen() {
           </span>
         )}
       </div>
+
+      {/* Active live share strip for host */}
+      {activeLiveShare && (
+        <div className="bg-brand/10 border-b border-line px-3 py-1.5 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowLiveShareDialog(true)}
+            className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
+          >
+            <span className="w-2 h-2 rounded-full bg-brand animate-pulse shrink-0" />
+            <span className="text-xs font-bold text-brand truncate">
+              Live link active
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleQuickCopyLiveLink()}
+            className="min-h-8 px-2.5 rounded-lg bg-surface border border-line text-xs font-bold text-ink flex items-center gap-1 hover:bg-surface2 cursor-pointer"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span>Copy</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleQuickStopLiveShare()}
+            aria-label="Stop live sharing"
+            className="min-h-8 px-2.5 rounded-lg text-xs font-bold text-danger hover:bg-danger/10 flex items-center gap-1 cursor-pointer"
+          >
+            <StopCircle className="w-3.5 h-3.5" />
+            <span>Stop</span>
+          </button>
+        </div>
+      )}
 
       {/* Banners */}
       {viewModel.isReadOnlyHostView && (

@@ -3,6 +3,7 @@ import {
   FinalScores,
   Game,
   Lineup,
+  LiveShare,
   PendingGuestData,
   Player,
   PlayerInvite,
@@ -22,6 +23,7 @@ export interface TichuRepoSnapshot {
   activeOrPausedSession: Session | null;
   currentSessionGame: Game | null;
   activeQuickGame: Game | null;
+  activeLiveShare: LiveShare | null;
   streamError: string | null;
   pendingGuestMerge: PendingGuestData | null;
 }
@@ -40,6 +42,10 @@ export interface TichuRepository {
   // Cloud bootstrap / guest merge
   initialize?(): Promise<void>;
   resolvePendingGuestMerge?(mergeIntoCloud: boolean): Promise<void>;
+
+  // Live link sharing
+  startLiveShare(): Promise<LiveShare>;
+  stopLiveShare(shareId?: string): Promise<void>;
 
   // Players & account linking
   addPlayer(rawName: StringOrError): Promise<Player>;

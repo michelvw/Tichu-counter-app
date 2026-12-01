@@ -35,6 +35,7 @@ import {
   FinalScores,
   Game,
   Lineup,
+  LiveShare,
   PendingGuestData,
   Player,
   PlayerInvite,
@@ -65,6 +66,9 @@ import {
   gamePlayerIds,
   gameToCreateMap,
   isValidDocId,
+  liveShareFromSnapshot,
+  liveShareToCreateMap,
+  liveShareToUpdateMap,
   participantUidsFor,
   pauseLogToMaps,
   playerFromSnapshot,
@@ -106,6 +110,20 @@ function newInviteCode(): string {
   return `TC${suffix}`;
 }
 
+function newLiveShareToken(): string {
+  const chars =
+    "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  const bytes = new Uint8Array(18);
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 18; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  let suffix = "";
+  for (let i = 0; i < 18; i++) suffix += chars[bytes[i] % chars.length];
+  return `live_${suffix}`;
+}
+
 function mapsEqual(a: Record<string, string>, b: Record<string, string>): boolean {
   const keysA = Object.keys(a);
   const keysB = Object.keys(b);
@@ -133,6 +151,7 @@ export class FirestoreTichuRepository implements TichuRepository {
   private players: Player[] = [];
   private sessions: Session[] = [];
   private games: Game[] = [];
+  private liveShares: LiveShare[] = [];
   private streamError: string | null = null;
   private pendingGuestMerge: PendingGuestData | null = null;
 
@@ -162,6 +181,10 @@ export class FirestoreTichuRepository implements TichuRepository {
 
   private get gamesCol() {
     return collection(db, "games");
+  }
+
+  private get liveSharesCol() {
+    return collection(db, "liveShares");
   }
 
   private requireUserId(): string {
@@ -237,6 +260,24 @@ export class FirestoreTichuRepository implements TichuRepository {
           this.emit();
         },
         (error) => this.handleStreamFailure(error, OperationType.LIST, "games")
+      )
+    );
+
+    this.unsubs.push(
+      onSnapshot(
+        query(this.liveSharesCol, where("ownerUid", "==", uid)),
+        (snap) => {
+          this.liveShares = snap.docs
+            .map((d) => liveShareFromSnapshot(d))
+            .filter((s): s is LiveShare => s !== null)
+            .sort(
+              (a, b) =>
+                (b.updatedAtMs ?? b.startedAt) - (a.updatedAtMs ?? a.startedAt)
+            );
+          this.emit();
+        },
+        (error) =>
+          this.handleStreamFailure(error, OperationType.LIST, "liveShares")
       )
     );
   }
@@ -330,6 +371,31 @@ export class FirestoreTichuRepository implements TichuRepository {
         quickOwned.length > 0 ? quickOwned[quickOwned.length - 1] : null;
     }
 
+    const nowMs = Date.now();
+    const activeUnexpiredShares = this.liveShares.filter(
+      (s) => s.status !== "ended" && s.expiresAtMs > nowMs
+    );
+    let activeLiveShare: LiveShare | null = null;
+    if (
+      activeOrPausedSession &&
+      activeOrPausedSession.ownerUid === this.currentUserId
+    ) {
+      activeLiveShare =
+        activeUnexpiredShares.find(
+          (s) => s.sessionId === activeOrPausedSession.id
+        ) ??
+        (currentSessionGame
+          ? activeUnexpiredShares.find(
+              (s) => s.gameId === currentSessionGame.id
+            ) ?? null
+          : null);
+    } else if (activeQuickGame) {
+      activeLiveShare =
+        activeUnexpiredShares.find(
+          (s) => s.sessionId == null && s.gameId === activeQuickGame.id
+        ) ?? null;
+    }
+
     return {
       preferences: this.preferences,
       players: this.players,
@@ -338,6 +404,7 @@ export class FirestoreTichuRepository implements TichuRepository {
       activeOrPausedSession,
       currentSessionGame,
       activeQuickGame,
+      activeLiveShare,
       streamError: this.streamError,
       pendingGuestMerge: this.pendingGuestMerge,
     };
@@ -365,6 +432,347 @@ export class FirestoreTichuRepository implements TichuRepository {
     this.unsubs.forEach((u) => u());
     this.unsubs = [];
     this.listeners.clear();
+  }
+
+  // ---- Live Link Sharing ----
+
+  private buildLiveShareModel(
+    shareId: string,
+    game: Game,
+    session: Session | null,
+    sessionGames: Game[],
+    playersById: Record<string, Player>,
+    existingExpiresAtMs?: number
+  ): LiveShare {
+    const uid = this.currentUserId;
+    const playerName = (id: string) =>
+      playersById[id]?.name ??
+      game.playerNames[id] ??
+      session?.playerNames[id] ??
+      "?";
+    const teamNames = (ids: string[]) => ids.map(playerName).join(" & ");
+
+    const allRelevantIds = new Set<string>([
+      ...gamePlayerIds(game),
+      ...(session?.playerIds ?? []),
+    ]);
+    if (game.nextDealerPlayerId) allRelevantIds.add(game.nextDealerPlayerId);
+    for (const r of game.rounds) {
+      if (r.dealerPlayerId) allRelevantIds.add(r.dealerPlayerId);
+      if (r.sittingOutPlayerId) allRelevantIds.add(r.sittingOutPlayerId);
+    }
+    const resolvedPlayerNames = playerNamesFor(
+      Array.from(allRelevantIds),
+      playersById,
+      { ...(session?.playerNames ?? {}), ...game.playerNames }
+    );
+
+    const isThreeTeams = game.mode === "threeTeams";
+    const isThreeTeamFinished = isThreeTeams && game.winner != null;
+    const displayRound = isThreeTeamFinished
+      ? Math.max(1, game.rounds.length)
+      : game.rounds.length + 1;
+
+    let teamAName = game.teamAName.trim() || "Team A";
+    let teamBName = game.teamBName.trim() || "Team B";
+    let teamCName: string | null = null;
+    let sittingOutName: string | null = null;
+
+    if (game.mode === "threeTeams") {
+      teamAName = teamNames(game.teams[0] ?? []) || "Team A";
+      teamBName = teamNames(game.teams[1] ?? []) || "Team B";
+      teamCName = teamNames(game.teams[2] ?? []) || "Team C";
+    } else if (game.mode === "fixed") {
+      teamAName = teamNames(game.teams[0] ?? []) || "Team A";
+      teamBName = teamNames(game.teams[1] ?? []) || "Team B";
+    } else if (game.mode === "rotation") {
+      const lineup = getRoundLineup(game, displayRound);
+      teamAName =
+        teamNames(lineup.teamA) || teamNames(game.fixedTeam) || "Team A";
+      teamBName =
+        teamNames(lineup.teamB) || teamNames(game.pool) || "Team B";
+      sittingOutName = lineup.sittingOutPlayerId
+        ? playerName(lineup.sittingOutPlayerId)
+        : null;
+    }
+
+    const nextDealerName =
+      !isThreeTeamFinished && game.nextDealerPlayerId
+        ? playerName(game.nextDealerPlayerId)
+        : null;
+
+    let gameNumber: number | null = null;
+    if (session) {
+      const sorted = [...sessionGames].sort(
+        (a, b) => a.startedAt - b.startedAt
+      );
+      const idx = sorted.findIndex((g) => g.id === game.id);
+      gameNumber = idx >= 0 ? idx + 1 : Math.max(1, sorted.length);
+    }
+
+    const status: LiveShare["status"] =
+      session?.status === "paused" ? "paused" : "live";
+
+    const rollingExpiry = Date.now() + 24 * 60 * 60 * 1000;
+    const expiresAtMs = Math.max(existingExpiresAtMs ?? 0, rollingExpiry);
+
+    return {
+      id: shareId,
+      ownerUid: uid,
+      gameId: game.id,
+      sessionId: session?.id ?? game.sessionId ?? null,
+      status,
+      mode: game.mode,
+      gameNumber,
+      winThreshold: game.winThreshold,
+      teamAName: teamAName.slice(0, 60),
+      teamBName: teamBName.slice(0, 60),
+      teamCName: teamCName ? teamCName.slice(0, 60) : null,
+      teams: game.teams,
+      fixedTeam: game.fixedTeam,
+      pool: game.pool,
+      firstRestingTeam: game.firstRestingTeam,
+      winner: game.winner,
+      pendingNextGame: game.pendingNextGame,
+      finalScores: game.finalScores,
+      nextDealerName: nextDealerName ? nextDealerName.slice(0, 60) : null,
+      sittingOutName: sittingOutName ? sittingOutName.slice(0, 60) : null,
+      playerNames: resolvedPlayerNames,
+      rounds: game.rounds,
+      startedAt: game.startedAt,
+      endedAt: game.endedAt,
+      expiresAtMs,
+      updatedAtMs: Date.now(),
+    };
+  }
+
+  async startLiveShare(): Promise<LiveShare> {
+    const uid = this.requireUserId();
+    await this.initialize();
+    let path = "liveShares";
+    try {
+      const snap = this.getSnapshot();
+      const playersById: Record<string, Player> = {};
+      for (const p of this.players) playersById[p.id] = p;
+
+      const ownedSession =
+        snap.activeOrPausedSession &&
+        snap.activeOrPausedSession.ownerUid === uid
+          ? snap.activeOrPausedSession
+          : null;
+
+      let targetGame: Game | null = null;
+      let sessionGames: Game[] = [];
+
+      if (ownedSession) {
+        sessionGames = this.games.filter((g) => g.sessionId === ownedSession.id);
+        targetGame =
+          (snap.currentSessionGame &&
+          snap.currentSessionGame.sessionId === ownedSession.id
+            ? snap.currentSessionGame
+            : null) ??
+          (sessionGames.length > 0
+            ? sessionGames[sessionGames.length - 1]
+            : null);
+
+        if (!targetGame) {
+          throw new Error(
+            "Start a game in this session first before sharing live."
+          );
+        }
+      } else {
+        targetGame = await this.ensureQuickGame();
+      }
+
+      const nowMs = Date.now();
+      const existing = this.liveShares.find(
+        (s) =>
+          s.status !== "ended" &&
+          s.expiresAtMs > nowMs &&
+          (ownedSession
+            ? s.sessionId === ownedSession.id
+            : s.sessionId == null && s.gameId === targetGame!.id)
+      );
+
+      if (existing) {
+        path = `liveShares/${existing.id}`;
+        const updated = this.buildLiveShareModel(
+          existing.id,
+          targetGame,
+          ownedSession,
+          sessionGames,
+          playersById,
+          existing.expiresAtMs
+        );
+        await updateDoc(
+          doc(this.liveSharesCol, existing.id),
+          liveShareToUpdateMap(updated)
+        );
+        return updated;
+      }
+
+      const token = newLiveShareToken();
+      path = `liveShares/${token}`;
+      const created = this.buildLiveShareModel(
+        token,
+        targetGame,
+        ownedSession,
+        sessionGames,
+        playersById
+      );
+      await setDoc(doc(this.liveSharesCol, token), liveShareToCreateMap(created));
+      return created;
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.WRITE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async stopLiveShare(shareId?: string): Promise<void> {
+    this.requireUserId();
+    const targetId = shareId ?? this.getSnapshot().activeLiveShare?.id;
+    if (!targetId) return;
+    const path = `liveShares/${targetId}`;
+    try {
+      await updateDoc(doc(this.liveSharesCol, targetId), {
+        status: "ended",
+        endedAtMs: Date.now(),
+        updatedAt: serverNowField(),
+      });
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  private async syncLiveShareForGame(
+    game: Game,
+    overrideSession?: Session | null,
+    overridePlayersById?: Record<string, Player>
+  ): Promise<void> {
+    try {
+      const nowMs = Date.now();
+      const matching = this.liveShares.filter(
+        (s) =>
+          s.status !== "ended" &&
+          s.expiresAtMs > nowMs &&
+          (game.sessionId
+            ? s.sessionId === game.sessionId
+            : s.sessionId == null && s.gameId === game.id)
+      );
+      if (matching.length === 0) return;
+
+      const playersById: Record<string, Player> = overridePlayersById ?? {};
+      if (!overridePlayersById) {
+        for (const p of this.players) playersById[p.id] = p;
+      }
+
+      const session =
+        overrideSession ??
+        (game.sessionId
+          ? this.sessions.find((s) => s.id === game.sessionId) ?? null
+          : null);
+
+      const sessionGames = game.sessionId
+        ? [
+            ...this.games.filter(
+              (g) => g.sessionId === game.sessionId && g.id !== game.id
+            ),
+            game,
+          ]
+        : [];
+
+      await Promise.all(
+        matching.map((share) => {
+          const updated = this.buildLiveShareModel(
+            share.id,
+            game,
+            session,
+            sessionGames,
+            playersById,
+            share.expiresAtMs
+          );
+          return updateDoc(
+            doc(this.liveSharesCol, share.id),
+            liveShareToUpdateMap(updated)
+          );
+        })
+      );
+    } catch (err) {
+      console.warn("Live share sync skipped:", err);
+    }
+  }
+
+  private async syncLiveShareSessionStatus(
+    sessionId: string,
+    status: "live" | "paused"
+  ): Promise<void> {
+    try {
+      const nowMs = Date.now();
+      const matching = this.liveShares.filter(
+        (s) =>
+          s.status !== "ended" &&
+          s.expiresAtMs > nowMs &&
+          s.sessionId === sessionId
+      );
+      if (matching.length === 0) return;
+      await Promise.all(
+        matching.map((share) =>
+          updateDoc(doc(this.liveSharesCol, share.id), {
+            status,
+            updatedAt: serverNowField(),
+          })
+        )
+      );
+    } catch (err) {
+      console.warn("Live share session status sync skipped:", err);
+    }
+  }
+
+  private async endLiveSharesForSession(sessionId: string): Promise<void> {
+    try {
+      const matching = this.liveShares.filter(
+        (s) => s.status !== "ended" && s.sessionId === sessionId
+      );
+      if (matching.length === 0) return;
+      const endedAtMs = Date.now();
+      await Promise.all(
+        matching.map((share) =>
+          updateDoc(doc(this.liveSharesCol, share.id), {
+            status: "ended",
+            endedAtMs,
+            updatedAt: serverNowField(),
+          })
+        )
+      );
+    } catch (err) {
+      console.warn("Live share end skipped:", err);
+    }
+  }
+
+  private async endLiveSharesForGame(gameId: string): Promise<void> {
+    try {
+      const matching = this.liveShares.filter(
+        (s) => s.status !== "ended" && s.gameId === gameId
+      );
+      if (matching.length === 0) return;
+      const endedAtMs = Date.now();
+      await Promise.all(
+        matching.map((share) =>
+          updateDoc(doc(this.liveSharesCol, share.id), {
+            status: "ended",
+            endedAtMs,
+            updatedAt: serverNowField(),
+          })
+        )
+      );
+    } catch (err) {
+      console.warn("Live share end skipped:", err);
+    }
   }
 
   // ---- Bootstrap & Guest Merge ----
@@ -948,6 +1356,15 @@ export class FirestoreTichuRepository implements TichuRepository {
         }
       });
       await this.commitUpdateChunks(updates);
+      const activeShare = this.getSnapshot().activeLiveShare;
+      if (activeShare) {
+        const mirroredGame = ownedGames.find(
+          (g) => g.id === activeShare.gameId
+        );
+        if (mirroredGame) {
+          await this.syncLiveShareForGame(mirroredGame, undefined, playersById);
+        }
+      }
     } catch (error) {
       if (isPermissionDeniedError(error)) {
         handleFirestoreError(error, OperationType.UPDATE, path);
@@ -1704,6 +2121,7 @@ export class FirestoreTichuRepository implements TichuRepository {
         pauseLog: pauseLogToMaps(updatedLog),
         updatedAt: serverNowField(),
       });
+      await this.syncLiveShareSessionStatus(sessionId, "paused");
     } catch (error) {
       if (isPermissionDeniedError(error)) {
         handleFirestoreError(error, OperationType.UPDATE, path);
@@ -1740,6 +2158,7 @@ export class FirestoreTichuRepository implements TichuRepository {
         pauseLog: pauseLogToMaps(updatedLog),
         updatedAt: serverNowField(),
       });
+      await this.syncLiveShareSessionStatus(sessionId, "live");
     } catch (error) {
       if (isPermissionDeniedError(error)) {
         handleFirestoreError(error, OperationType.UPDATE, path);
@@ -1791,6 +2210,7 @@ export class FirestoreTichuRepository implements TichuRepository {
           updatedAt: serverNowField(),
         });
       }
+      await this.endLiveSharesForSession(sessionId);
     } catch (error) {
       if (isPermissionDeniedError(error)) {
         handleFirestoreError(error, OperationType.UPDATE, path);
@@ -1952,6 +2372,7 @@ export class FirestoreTichuRepository implements TichuRepository {
         currentSessionGameId: gameId,
         updatedAt: serverNowField(),
       });
+      await this.syncLiveShareForGame(newGame, session, playersById);
       return newGame;
     } catch (error) {
       if (isPermissionDeniedError(error)) {
@@ -2006,6 +2427,7 @@ export class FirestoreTichuRepository implements TichuRepository {
           updatedAt: serverNowField(),
         });
       }
+      await this.syncLiveShareForGame(next);
       return next;
     } catch (error) {
       if (isPermissionDeniedError(error)) {
@@ -2034,6 +2456,7 @@ export class FirestoreTichuRepository implements TichuRepository {
           updatedAt: serverNowField(),
         });
       }
+      await this.endLiveSharesForGame(gameId);
     } catch (error) {
       if (isPermissionDeniedError(error)) {
         handleFirestoreError(error, OperationType.DELETE, path);
@@ -2077,6 +2500,7 @@ export class FirestoreTichuRepository implements TichuRepository {
           updatedAt: serverNowField(),
         });
       }
+      await this.endLiveSharesForSession(sessionId);
     } catch (error) {
       if (isPermissionDeniedError(error)) {
         handleFirestoreError(error, OperationType.DELETE, path);
@@ -2189,6 +2613,10 @@ export class FirestoreTichuRepository implements TichuRepository {
           [gameField]: trimmed,
           updatedAt: serverNowField(),
         });
+        const updatedQuick: Game = isTeamA
+          ? { ...quick, teamAName: trimmed }
+          : { ...quick, teamBName: trimmed };
+        await this.syncLiveShareForGame(updatedQuick);
       }
     } catch (error) {
       if (isPermissionDeniedError(error)) {
@@ -2331,6 +2759,7 @@ export class FirestoreTichuRepository implements TichuRepository {
         updateMap.endedAtMs = updatedGame.endedAt ?? Date.now();
       }
       await updateDoc(doc(this.gamesCol, game.id), updateMap);
+      await this.syncLiveShareForGame(updatedGame);
       return updatedGame;
     } catch (error) {
       if (isPermissionDeniedError(error)) {
@@ -2376,6 +2805,7 @@ export class FirestoreTichuRepository implements TichuRepository {
         updated = { ...updated, nextDealerPlayerId: popped.dealerPlayerId };
       }
       await updateDoc(doc(this.gamesCol, gameId), updateMap);
+      await this.syncLiveShareForGame(updated);
       return updated;
     } catch (error) {
       if (isPermissionDeniedError(error)) {
@@ -2412,7 +2842,7 @@ export class FirestoreTichuRepository implements TichuRepository {
       };
       if (dealer) updateMap.nextDealerPlayerId = dealer;
       await updateDoc(doc(this.gamesCol, gameId), updateMap);
-      return {
+      const resetGame: Game = {
         ...game,
         rounds: [],
         winner: null,
@@ -2421,6 +2851,8 @@ export class FirestoreTichuRepository implements TichuRepository {
         pendingNextGame: false,
         nextDealerPlayerId: dealer,
       };
+      await this.syncLiveShareForGame(resetGame);
+      return resetGame;
     } catch (error) {
       if (isPermissionDeniedError(error)) {
         handleFirestoreError(error, OperationType.UPDATE, path);
@@ -2453,7 +2885,7 @@ export class FirestoreTichuRepository implements TichuRepository {
         updatedAt: serverNowField(),
       };
       await updateDoc(doc(this.gamesCol, gameId), updateMap);
-      return {
+      const restoredGame: Game = {
         ...game,
         rounds: restored,
         winner: null,
@@ -2462,6 +2894,8 @@ export class FirestoreTichuRepository implements TichuRepository {
         pendingNextGame: false,
         nextDealerPlayerId,
       };
+      await this.syncLiveShareForGame(restoredGame);
+      return restoredGame;
     } catch (error) {
       if (isPermissionDeniedError(error)) {
         handleFirestoreError(error, OperationType.UPDATE, path);
@@ -2557,28 +2991,46 @@ export class FirestoreTichuRepository implements TichuRepository {
             const winner = evaluateThreeTeamWinner(latest, newThreshold);
             if (winner) {
               threeTeamWinnerTriggered = true;
+              const endedAt = Date.now();
+              const fs: FinalScores = {
+                teamA: latest[0],
+                teamB: latest[1],
+                teamC: latest[2],
+              };
               await updateDoc(doc(this.gamesCol, game.id), {
                 winThreshold: newThreshold,
                 winner,
                 pendingNextGame: true,
-                endedAtMs: Date.now(),
-                finalScores: finalScoresToMap({
-                  teamA: latest[0],
-                  teamB: latest[1],
-                  teamC: latest[2],
-                }),
+                endedAtMs: endedAt,
+                finalScores: finalScoresToMap(fs),
                 updatedAt: serverNowField(),
+              });
+              await this.syncLiveShareForGame({
+                ...game,
+                winThreshold: newThreshold,
+                winner,
+                pendingNextGame: true,
+                endedAt,
+                finalScores: fs,
               });
             } else {
               await updateDoc(doc(this.gamesCol, game.id), {
                 winThreshold: newThreshold,
                 updatedAt: serverNowField(),
               });
+              await this.syncLiveShareForGame({
+                ...game,
+                winThreshold: newThreshold,
+              });
             }
           } else {
             await updateDoc(doc(this.gamesCol, game.id), {
               winThreshold: newThreshold,
               updatedAt: serverNowField(),
+            });
+            await this.syncLiveShareForGame({
+              ...game,
+              winThreshold: newThreshold,
             });
           }
         }
@@ -2592,6 +3044,10 @@ export class FirestoreTichuRepository implements TichuRepository {
           await updateDoc(doc(this.gamesCol, quick.id), {
             winThreshold: newThreshold,
             updatedAt: serverNowField(),
+          });
+          await this.syncLiveShareForGame({
+            ...quick,
+            winThreshold: newThreshold,
           });
         }
       }

@@ -329,3 +329,42 @@ export interface PendingGuestData {
   sessionCount: number;
   gameCount: number;
 }
+
+export type LiveShareStatus = "live" | "paused" | "ended";
+
+export function parseLiveShareStatus(
+  key: string | null | undefined
+): LiveShareStatus {
+  if (key === "live" || key === "paused" || key === "ended") return key;
+  return "ended";
+}
+
+export interface LiveShare {
+  id: string;
+  ownerUid: string;
+  gameId: string;
+  sessionId: string | null;
+  status: LiveShareStatus;
+  mode: GameMode;
+  gameNumber: number | null;
+  winThreshold: number;
+  teamAName: string;
+  teamBName: string;
+  teamCName: string | null;
+  teams: string[][];
+  fixedTeam: string[];
+  pool: string[];
+  firstRestingTeam: number | null;
+  winner: string | null;
+  pendingNextGame: boolean;
+  finalScores: FinalScores | null;
+  nextDealerName: string | null;
+  sittingOutName: string | null;
+  playerNames: Record<string, string>;
+  rounds: RoundRecord[];
+  startedAt: number;
+  endedAt: number | null;
+  expiresAtMs: number;
+  updatedAtMs: number | null;
+}
+

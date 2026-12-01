@@ -15,6 +15,7 @@ import {
   FinalScores,
   Game,
   Lineup,
+  LiveShare,
   Player,
   PlayerInvite,
   RankingMetricId,
@@ -166,6 +167,7 @@ export class LocalTichuRepository implements TichuRepository {
       activeOrPausedSession,
       currentSessionGame,
       activeQuickGame,
+      activeLiveShare: null,
       streamError: this.streamError,
       pendingGuestMerge: null,
     };
@@ -193,6 +195,16 @@ export class LocalTichuRepository implements TichuRepository {
     this.unsubPrefs?.();
     this.unsubPrefs = null;
     this.listeners.clear();
+  }
+
+  // ---- Live Link Sharing ----
+
+  async startLiveShare(): Promise<LiveShare> {
+    throw new Error("Sign in with Google to share a live tracking link.");
+  }
+
+  async stopLiveShare(): Promise<void> {
+    // No-op in local guest mode
   }
 
   // ---- Players ----

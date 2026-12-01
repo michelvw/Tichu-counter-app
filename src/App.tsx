@@ -1,10 +1,15 @@
-import React from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { GuestDataMergeDialog } from "./components/GuestDataMergeDialog";
 import { AppShell } from "./components/LayoutShell";
 import { OfflineIndicator } from "./components/PWAComponents";
 import { AppProvider, useAppContext } from "./context/AppContext";
+import {
+  clearLiveShareIdFromUrl,
+  readLiveShareIdFromUrl,
+} from "./data/liveShareClient";
 import { AuthScreen } from "./screens/AuthScreen";
+import { LiveViewerScreen } from "./screens/LiveViewerScreen";
 import { PlayerStatsScreen } from "./screens/PlayerStatsScreen";
 import { PlayersScreen } from "./screens/PlayersScreen";
 import { RoundScoresScreen } from "./screens/RoundScoresScreen";
@@ -24,6 +29,27 @@ function AppContent() {
     repository,
     showToast,
   } = useAppContext();
+
+  const [liveShareId, setLiveShareId] = useState<string | null>(() =>
+    readLiveShareIdFromUrl()
+  );
+
+  useEffect(() => {
+    const syncFromUrl = () => setLiveShareId(readLiveShareIdFromUrl());
+    window.addEventListener("popstate", syncFromUrl);
+    return () => window.removeEventListener("popstate", syncFromUrl);
+  }, []);
+
+  const handleExitLiveViewer = useCallback(() => {
+    clearLiveShareIdFromUrl();
+    setLiveShareId(null);
+  }, []);
+
+  if (liveShareId) {
+    return (
+      <LiveViewerScreen shareId={liveShareId} onExit={handleExitLiveViewer} />
+    );
+  }
 
   if (!authReady) {
     return (

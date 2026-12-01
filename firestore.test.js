@@ -484,4 +484,100 @@ test("Host can update shared playerNames on sessions and games, while non-hosts 
   );
 });
 
+test("LiveShares allow unauthenticated single-doc get by token while blocking list, expiry, stranger writes, and ended edits", async () => {
+  const hostDb = testEnv.authenticatedContext(HOST_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const created = pastDate(20000);
+  const playerIds = ["p_alice", "p_bob", "p_carol", "p_dave"];
+  const validToken = "live_AbCdEfGh1234567890";
+
+  await assertSucceeds(
+    hostDb.collection("sessions").doc("s_live").set(makeSession(HOST_UID, playerIds, created))
+  );
+  await assertSucceeds(
+    hostDb.collection("games").doc("g_live").set(makeGame(HOST_UID, "s_live", playerIds, created))
+  );
+
+  const sharePayload = {
+    ownerUid: HOST_UID,
+    gameId: "g_live",
+    sessionId: "s_live",
+    status: "live",
+    mode: "fixed",
+    gameNumber: 1,
+    winThreshold: 500,
+    teamAName: "Alice & Bob",
+    teamBName: "Carol & Dave",
+    team0: ["p_alice", "p_bob"],
+    team1: ["p_carol", "p_dave"],
+    team2: [],
+    fixedTeam: [],
+    pool: [],
+    pendingNextGame: false,
+    nextDealerName: "Alice",
+    playerNames: { p_alice: "Alice", p_bob: "Bob", p_carol: "Carol", p_dave: "Dave" },
+    rounds: [],
+    startedAtMs: Date.now() - 10000,
+    expiresAtMs: Date.now() + 3600000,
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Short token rejected
+  await assertFails(hostDb.collection("liveShares").doc("short").set(sharePayload));
+
+  // Valid token create succeeds for host
+  await assertSucceeds(hostDb.collection("liveShares").doc(validToken).set(sharePayload));
+
+  // Unauthenticated user can get by exact token, but cannot list or write
+  await assertSucceeds(unauthDb.collection("liveShares").doc(validToken).get());
+  await assertFails(unauthDb.collection("liveShares").get());
+  await assertFails(
+    unauthDb.collection("liveShares").doc(validToken).update({ status: "ended", updatedAt: pastDate(500) })
+  );
+
+  // Stranger cannot list or update host's live share
+  await assertFails(strangerDb.collection("liveShares").where("ownerUid", "==", HOST_UID).get());
+  await assertFails(
+    strangerDb.collection("liveShares").doc(validToken).update({ teamAName: "Hijacked", updatedAt: pastDate(500) })
+  );
+
+  // Host can list their own liveShares and push live round updates
+  await assertSucceeds(hostDb.collection("liveShares").where("ownerUid", "==", HOST_UID).get());
+  await assertSucceeds(
+    hostDb.collection("liveShares").doc(validToken).update({
+      rounds: [{ roundNumber: 1, scores: [75, 25], activeTeams: [0, 1], tichuMods: [0, 0], doubleWins: [false, false] }],
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Host ends live share (terminal state) — subsequent edits fail
+  await assertSucceeds(
+    hostDb.collection("liveShares").doc(validToken).update({
+      status: "ended",
+      endedAtMs: Date.now(),
+      updatedAt: pastDate(200),
+    })
+  );
+  await assertFails(
+    hostDb.collection("liveShares").doc(validToken).update({
+      status: "live",
+      updatedAt: pastDate(100),
+    })
+  );
+
+  // Expired share cannot be read by unauthenticated viewer
+  const expiredToken = "live_ExpiredToken1234567";
+  await assertSucceeds(
+    hostDb.collection("liveShares").doc(expiredToken).set({
+      ...sharePayload,
+      expiresAtMs: Date.now() - 5000,
+    })
+  );
+  await assertFails(unauthDb.collection("liveShares").doc(expiredToken).get());
+  await assertSucceeds(hostDb.collection("liveShares").doc(expiredToken).get());
+});
+
+
 
