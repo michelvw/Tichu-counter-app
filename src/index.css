@@ -3,7 +3,7 @@
 
 @font-face {
   font-family: "Plus Jakarta Sans";
-  src: url("/fonts/PlusJakartaSans.ttf") format("truetype");
+  src: url("./assets/fonts/PlusJakartaSans.ttf") format("truetype");
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
@@ -11,7 +11,7 @@
 
 @font-face {
   font-family: "JetBrains Mono";
-  src: url("/fonts/JetBrainsMono.ttf") format("truetype");
+  src: url("./assets/fonts/JetBrainsMono.ttf") format("truetype");
   font-weight: 100 800;
   font-style: normal;
   font-display: swap;

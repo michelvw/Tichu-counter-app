@@ -106,7 +106,7 @@ export function AppShell({
         >
           <div className="h-[60px] flex items-center justify-center border-b border-white/10">
             <img
-              src="/dragon-icon.svg"
+              src={`${import.meta.env.BASE_URL}dragon-icon.svg`}
               alt="Tichu Counter"
               className="w-8 h-8 opacity-95"
             />

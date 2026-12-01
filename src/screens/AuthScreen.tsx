@@ -58,7 +58,7 @@ export function AuthScreen() {
         <section className="rounded-3xl bg-surface border border-line overflow-hidden shadow-sm">
           <div className="relative h-44 sm:h-48 w-full">
             <img
-              src="/images/welcome-hero.jpg"
+              src={`${import.meta.env.BASE_URL}images/welcome-hero.jpg`}
               alt="Tichu playing cards on an emerald tabletop"
               className="w-full h-full object-cover"
             />
