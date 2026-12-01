@@ -538,39 +538,128 @@ export class FirestoreTichuRepository implements TichuRepository {
           (g) => g.sessionId != null || g.rounds.length > 0
         );
 
-        const existingSnap = await getDocs(
-          query(this.sessionsCol, where("participantUids", "array-contains", uid))
-        );
-        const existingSessions = existingSnap.docs
+        const [existingPlayersSnap, existingSessionsSnap, existingGamesSnap] =
+          await Promise.all([
+            getDocs(
+              query(this.playersCol, where("memberUids", "array-contains", uid))
+            ),
+            getDocs(
+              query(
+                this.sessionsCol,
+                where("participantUids", "array-contains", uid)
+              )
+            ),
+            getDocs(
+              query(
+                this.gamesCol,
+                where("participantUids", "array-contains", uid)
+              )
+            ),
+          ]);
+
+        const existingOwnedPlayers = existingPlayersSnap.docs
+          .map((d) => playerFromSnapshot(d))
+          .filter((p): p is Player => p !== null && p.ownerUid === uid)
+          .sort((a, b) => {
+            const aLinked = a.linkedUid ? 1 : 0;
+            const bLinked = b.linkedUid ? 1 : 0;
+            if (aLinked !== bLinked) return bLinked - aLinked;
+            if (a.active !== b.active) return a.active ? -1 : 1;
+            return a.createdAt - b.createdAt;
+          });
+
+        const existingSessions = existingSessionsSnap.docs
           .map((d) => sessionFromSnapshot(d))
           .filter((s): s is Session => s !== null && s.ownerUid === uid);
+
+        const existingGames = existingGamesSnap.docs
+          .map((d) => gameFromSnapshot(d))
+          .filter((g): g is Game => g !== null && g.ownerUid === uid);
+
         const cloudHasActiveSession = existingSessions.some(
           (s) => s.status === "active" || s.status === "paused"
         );
 
+        const normalizeName = (name: string) => name.trim().toLowerCase();
+        const uidTag = uid.slice(0, 6);
+
+        const existingPlayerById = new Map<string, Player>();
+        const existingPlayerByNormName = new Map<string, Player>();
+        const mergedPlayersById: Record<string, Player> = {};
+
+        existingPlayersSnap.docs.forEach((d) => {
+          const p = playerFromSnapshot(d);
+          if (p) mergedPlayersById[p.id] = p;
+        });
+        existingOwnedPlayers.forEach((p) => {
+          existingPlayerById.set(p.id, p);
+          const norm = normalizeName(p.name);
+          if (norm && !existingPlayerByNormName.has(norm)) {
+            existingPlayerByNormName.set(norm, p);
+          }
+        });
+
         const idMap: Record<string, string> = {};
+        const newPlayers: Player[] = [];
+        const createdPlayerByNormName = new Map<string, Player>();
+
         localPlayers.forEach((p) => {
-          idMap[p.id] = newId("p");
+          const norm = normalizeName(p.name);
+          const prefixedId = `${uidTag}_${sanitizeDocId(p.id, "p")}`;
+          const matched =
+            existingPlayerById.get(p.id) ??
+            existingPlayerById.get(prefixedId) ??
+            (norm ? existingPlayerByNormName.get(norm) : undefined) ??
+            (norm ? createdPlayerByNormName.get(norm) : undefined);
+
+          if (matched) {
+            idMap[p.id] = matched.id;
+            return;
+          }
+
+          const newPid = newId("p");
+          const created: Player = {
+            ...p,
+            id: newPid,
+            ownerUid: uid,
+            linkedUid: null,
+            linkedLabel: null,
+          };
+          idMap[p.id] = newPid;
+          newPlayers.push(created);
+          mergedPlayersById[newPid] = created;
+          if (norm) {
+            createdPlayerByNormName.set(norm, created);
+          }
         });
-        localSessions.forEach((s) => {
-          idMap[s.id] = newId("s");
-        });
-        localGames.forEach((g) => {
-          idMap[g.id] = newId("g");
+
+        const sessionSig = (startedAt: number, playerIds: string[]) =>
+          `${startedAt}|${[...playerIds].sort().join(",")}`;
+        const existingSessionById = new Map<string, Session>();
+        const existingSessionBySig = new Map<string, Session>();
+        existingSessions.forEach((s) => {
+          existingSessionById.set(s.id, s);
+          existingSessionBySig.set(sessionSig(s.startedAt, s.playerIds), s);
         });
 
         const now = Date.now();
-        const newPlayers = localPlayers.map((p) => ({
-          ...p,
-          id: idMap[p.id],
-          ownerUid: uid,
-        }));
-        const newPlayersById: Record<string, Player> = {};
-        newPlayers.forEach((p) => {
-          newPlayersById[p.id] = p;
-        });
+        const newSessions: Session[] = [];
 
-        const newSessions = localSessions.map((s) => {
+        localSessions.forEach((s) => {
+          const mappedIds = s.playerIds.map((pid) => idMap[pid] ?? pid);
+          const prefixedId = `${uidTag}_${sanitizeDocId(s.id, "s")}`;
+          const matched =
+            existingSessionById.get(s.id) ??
+            existingSessionById.get(prefixedId) ??
+            existingSessionBySig.get(sessionSig(s.startedAt, mappedIds));
+
+          if (matched) {
+            idMap[s.id] = matched.id;
+            return;
+          }
+
+          const newSid = newId("s");
+          idMap[s.id] = newSid;
           const normalized =
             cloudHasActiveSession && s.status !== "ended"
               ? {
@@ -582,26 +671,64 @@ export class FirestoreTichuRepository implements TichuRepository {
                   ),
                 }
               : s;
-          const mappedIds = s.playerIds.map((pid) => idMap[pid] ?? pid);
-          return {
+          newSessions.push({
             ...normalized,
-            id: idMap[s.id],
+            id: newSid,
             playerIds: mappedIds,
             ownerUid: uid,
-            participantUids: [uid],
-            playerNames: playerNamesFor(mappedIds, newPlayersById),
-          };
+            participantUids: participantUidsFor(
+              uid,
+              mappedIds,
+              mergedPlayersById
+            ),
+            playerNames: playerNamesFor(mappedIds, mergedPlayersById),
+          });
         });
 
-        const newGames = localGames.map((g) => {
+        const gameSig = (
+          sessionId: string | null,
+          mode: Game["mode"],
+          startedAt: number,
+          roundsCount: number
+        ) => `${sessionId ?? ""}|${mode}|${startedAt}|${roundsCount}`;
+        const existingGameById = new Map<string, Game>();
+        const existingGameBySig = new Map<string, Game>();
+        existingGames.forEach((g) => {
+          existingGameById.set(g.id, g);
+          existingGameBySig.set(
+            gameSig(g.sessionId, g.mode, g.startedAt, g.rounds.length),
+            g
+          );
+        });
+
+        const newGames: Game[] = [];
+        localGames.forEach((g) => {
+          const mappedSessionId = g.sessionId
+            ? idMap[g.sessionId] ?? g.sessionId
+            : null;
+          const prefixedId = `${uidTag}_${sanitizeDocId(g.id, "g")}`;
+          const matched =
+            existingGameById.get(g.id) ??
+            existingGameById.get(prefixedId) ??
+            existingGameBySig.get(
+              gameSig(mappedSessionId, g.mode, g.startedAt, g.rounds.length)
+            );
+          if (matched) {
+            idMap[g.id] = matched.id;
+            return;
+          }
+
           const remapped = this.remapGameIds(g, idMap, uid);
-          return {
+          const gameIds = gamePlayerIds(remapped);
+          newGames.push({
             ...remapped,
-            playerNames: playerNamesFor(
-              gamePlayerIds(remapped),
-              newPlayersById
+            participantUids: participantUidsFor(
+              uid,
+              gameIds,
+              mergedPlayersById
             ),
-          };
+            playerNames: playerNamesFor(gameIds, mergedPlayersById),
+          });
         });
 
         const writes: Array<[DocumentReference, Record<string, unknown>]> = [];
@@ -611,11 +738,14 @@ export class FirestoreTichuRepository implements TichuRepository {
         newSessions.forEach((s) =>
           writes.push([
             doc(this.sessionsCol, s.id),
-            sessionToCreateMap(s, uid, [uid]),
+            sessionToCreateMap(s, uid, s.participantUids),
           ])
         );
         newGames.forEach((g) =>
-          writes.push([doc(this.gamesCol, g.id), gameToCreateMap(g, uid, [uid])])
+          writes.push([
+            doc(this.gamesCol, g.id),
+            gameToCreateMap(g, uid, g.participantUids),
+          ])
         );
         await this.commitSetChunks(writes);
       }
@@ -1227,6 +1357,250 @@ export class FirestoreTichuRepository implements TichuRepository {
     } catch (error) {
       if (isPermissionDeniedError(error)) {
         handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async mergePlayers(
+    sourcePlayerId: string,
+    targetPlayerId: string
+  ): Promise<void> {
+    const uid = this.requireUserId();
+    if (sourcePlayerId === targetPlayerId) {
+      throw new Error("Choose two different players to merge.");
+    }
+    const path = `players/${sourcePlayerId}`;
+    try {
+      const [playersSnap, sessionsSnap, gamesSnap, userSnap, invitesSnap] =
+        await Promise.all([
+          getDocs(
+            query(this.playersCol, where("memberUids", "array-contains", uid))
+          ),
+          getDocs(
+            query(
+              this.sessionsCol,
+              where("participantUids", "array-contains", uid)
+            )
+          ),
+          getDocs(
+            query(this.gamesCol, where("participantUids", "array-contains", uid))
+          ),
+          getDoc(this.userSettingsRef),
+          getDocs(query(this.invitesCol, where("ownerUid", "==", uid))),
+        ]);
+
+      const playersById: Record<string, Player> = {};
+      playersSnap.docs.forEach((d) => {
+        const p = playerFromSnapshot(d);
+        if (p) playersById[p.id] = p;
+      });
+
+      const source = playersById[sourcePlayerId];
+      const target = playersById[targetPlayerId];
+      if (!source || !target) throw new Error("Player not found.");
+      if (source.ownerUid !== uid || target.ownerUid !== uid) {
+        throw new Error(
+          "Only the host who created both players can merge them."
+        );
+      }
+      if (source.linkedUid && source.linkedUid !== uid) {
+        throw new Error(
+          `${source.name} is linked to another user's account. Merge the duplicate into ${source.name} instead.`
+        );
+      }
+
+      const ownedSessions = sessionsSnap.docs
+        .map((d) => sessionFromSnapshot(d))
+        .filter((s): s is Session => s !== null && s.ownerUid === uid);
+
+      const ownedGames = gamesSnap.docs
+        .map((d) => gameFromSnapshot(d))
+        .filter((g): g is Game => g !== null && g.ownerUid === uid);
+
+      const sessionConflict = ownedSessions.some(
+        (s) =>
+          s.playerIds.includes(sourcePlayerId) &&
+          s.playerIds.includes(targetPlayerId)
+      );
+      const gameConflict = ownedGames.some((g) => {
+        const ids = gamePlayerIds(g);
+        return ids.includes(sourcePlayerId) && ids.includes(targetPlayerId);
+      });
+      if (sessionConflict || gameConflict) {
+        throw new Error(
+          `Cannot merge ${source.name} into ${target.name} because both played in the same session or game.`
+        );
+      }
+
+      const transferSelfLink =
+        source.linkedUid === uid && target.linkedUid == null;
+      const mergedPlayersById: Record<string, Player> = { ...playersById };
+      delete mergedPlayersById[sourcePlayerId];
+      if (transferSelfLink) {
+        mergedPlayersById[targetPlayerId] = {
+          ...target,
+          linkedUid: uid,
+          linkedLabel: source.linkedLabel,
+        };
+      }
+
+      const replaceId = (id: string) =>
+        id === sourcePlayerId ? targetPlayerId : id;
+
+      const sessionUpdates: Array<[DocumentReference, UpdateData<DocumentData>]> =
+        [];
+      ownedSessions.forEach((s) => {
+        if (!s.playerIds.includes(sourcePlayerId)) return;
+        const newPlayerIds = s.playerIds.map(replaceId);
+        const newParticipants = participantUidsFor(
+          uid,
+          newPlayerIds,
+          mergedPlayersById
+        );
+        const newNames = playerNamesFor(
+          newPlayerIds,
+          mergedPlayersById,
+          s.playerNames
+        );
+        sessionUpdates.push([
+          doc(this.sessionsCol, s.id),
+          {
+            playerIds: newPlayerIds,
+            participantUids: newParticipants,
+            playerNames: newNames,
+            updatedAt: serverNowField(),
+          },
+        ]);
+      });
+
+      const currentSessionGameId = preferencesFromSnapshot(
+        userSnap,
+        preferencesStore.getSnapshot()
+      ).currentSessionGameId;
+      let remappedCurrentGameId: string | null = null;
+
+      const gameReplacements: Array<{
+        oldRef: DocumentReference;
+        newRef: DocumentReference;
+        data: Record<string, unknown>;
+      }> = [];
+
+      ownedGames.forEach((g) => {
+        const referencesSource =
+          gamePlayerIds(g).includes(sourcePlayerId) ||
+          g.nextDealerPlayerId === sourcePlayerId ||
+          g.rounds.some(
+            (r) =>
+              r.sittingOutPlayerId === sourcePlayerId ||
+              r.dealerPlayerId === sourcePlayerId
+          );
+        if (!referencesSource) return;
+
+        const newGameId = newId("g");
+        if (currentSessionGameId === g.id) {
+          remappedCurrentGameId = newGameId;
+        }
+        const updatedGame: Game = {
+          ...g,
+          id: newGameId,
+          teams: g.teams.map((t) => t.map(replaceId)),
+          fixedTeam: g.fixedTeam.map(replaceId),
+          pool: g.pool.map(replaceId),
+          nextDealerPlayerId: g.nextDealerPlayerId
+            ? replaceId(g.nextDealerPlayerId)
+            : null,
+          rounds: g.rounds.map((r) => ({
+            ...r,
+            gameId: newGameId,
+            sittingOutPlayerId: r.sittingOutPlayerId
+              ? replaceId(r.sittingOutPlayerId)
+              : null,
+            dealerPlayerId: r.dealerPlayerId
+              ? replaceId(r.dealerPlayerId)
+              : null,
+          })),
+        };
+        const updatedIds = gamePlayerIds(updatedGame);
+        const updatedParticipants = participantUidsFor(
+          uid,
+          updatedIds,
+          mergedPlayersById
+        );
+        const updatedNames = playerNamesFor(
+          updatedIds,
+          mergedPlayersById,
+          g.playerNames
+        );
+        gameReplacements.push({
+          oldRef: doc(this.gamesCol, g.id),
+          newRef: doc(this.gamesCol, newGameId),
+          data: gameToCreateMap(
+            { ...updatedGame, playerNames: updatedNames },
+            uid,
+            updatedParticipants
+          ),
+        });
+      });
+
+      await this.commitUpdateChunks(sessionUpdates);
+
+      for (let i = 0; i < gameReplacements.length; i += 200) {
+        const batch = writeBatch(db);
+        gameReplacements.slice(i, i + 200).forEach((item) => {
+          batch.set(item.newRef, item.data);
+          batch.delete(item.oldRef);
+        });
+        await batch.commit();
+      }
+
+      if (remappedCurrentGameId && isValidDocId(remappedCurrentGameId)) {
+        await updateDoc(this.userSettingsRef, {
+          currentSessionGameId: remappedCurrentGameId,
+          updatedAt: serverNowField(),
+        });
+      }
+
+      const staleInvites = invitesSnap.docs
+        .map((d) => playerInviteFromSnapshot(d))
+        .filter(
+          (inv): inv is PlayerInvite =>
+            inv !== null && inv.playerId === sourcePlayerId
+        );
+      if (staleInvites.length > 0) {
+        await this.commitDeleteChunks(
+          staleInvites.map((inv) => doc(this.invitesCol, inv.code))
+        );
+      }
+
+      const finalBatch = writeBatch(db);
+      const targetPatch: UpdateData<DocumentData> = {};
+      let hasTargetPatch = false;
+
+      if (transferSelfLink) {
+        targetPatch.linkedUid = uid;
+        targetPatch.linkedLabel = (
+          source.linkedLabel ||
+          this.currentUserDisplayName.trim() ||
+          this.currentUserEmail?.split("@")[0] ||
+          "You"
+        ).slice(0, 80);
+        targetPatch.memberUids = [uid];
+        hasTargetPatch = true;
+      }
+      if (!target.active && source.active) {
+        targetPatch.active = true;
+        hasTargetPatch = true;
+      }
+      if (hasTargetPatch) {
+        targetPatch.updatedAt = serverNowField();
+        finalBatch.update(doc(this.playersCol, targetPlayerId), targetPatch);
+      }
+      finalBatch.delete(doc(this.playersCol, sourcePlayerId));
+      await finalBatch.commit();
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.WRITE, path);
       }
       throw new Error(friendlyFirestoreMessage(error));
     }

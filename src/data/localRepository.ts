@@ -289,6 +289,73 @@ export class LocalTichuRepository implements TichuRepository {
     throw new Error("Sign in with Google to manage linked accounts.");
   }
 
+  async mergePlayers(
+    sourcePlayerId: string,
+    targetPlayerId: string
+  ): Promise<void> {
+    if (sourcePlayerId === targetPlayerId) {
+      throw new Error("Choose two different players to merge.");
+    }
+    const players = this.getPlayers();
+    const source = players.find((p) => p.id === sourcePlayerId);
+    const target = players.find((p) => p.id === targetPlayerId);
+    if (!source || !target) throw new Error("Player not found.");
+
+    const sessions = this.getSessions();
+    const games = this.getGames();
+
+    const sessionConflict = sessions.some(
+      (s) =>
+        s.playerIds.includes(sourcePlayerId) &&
+        s.playerIds.includes(targetPlayerId)
+    );
+    const gameConflict = games.some((g) => {
+      const ids = [...g.teams.flat(), ...g.fixedTeam, ...g.pool];
+      return ids.includes(sourcePlayerId) && ids.includes(targetPlayerId);
+    });
+    if (sessionConflict || gameConflict) {
+      throw new Error(
+        `Cannot merge ${source.name} into ${target.name} because both played in the same session or game.`
+      );
+    }
+
+    const replaceId = (id: string) =>
+      id === sourcePlayerId ? targetPlayerId : id;
+    const updatedSessions = sessions.map((s) =>
+      s.playerIds.includes(sourcePlayerId)
+        ? { ...s, playerIds: s.playerIds.map(replaceId) }
+        : s
+    );
+    const updatedGames = games.map((g) => ({
+      ...g,
+      teams: g.teams.map((t) => t.map(replaceId)),
+      fixedTeam: g.fixedTeam.map(replaceId),
+      pool: g.pool.map(replaceId),
+      nextDealerPlayerId: g.nextDealerPlayerId
+        ? replaceId(g.nextDealerPlayerId)
+        : null,
+      rounds: g.rounds.map((r) => ({
+        ...r,
+        sittingOutPlayerId: r.sittingOutPlayerId
+          ? replaceId(r.sittingOutPlayerId)
+          : null,
+        dealerPlayerId: r.dealerPlayerId ? replaceId(r.dealerPlayerId) : null,
+      })),
+    }));
+    const updatedPlayers = players
+      .filter((p) => p.id !== sourcePlayerId)
+      .map((p) =>
+        p.id === targetPlayerId && !p.active && source.active
+          ? { ...p, active: true }
+          : p
+      );
+
+    this.saveSessions(updatedSessions);
+    this.saveGames(updatedGames);
+    this.savePlayers(updatedPlayers);
+    this.emit();
+  }
+
   // ---- Sessions ----
 
   async startSession(

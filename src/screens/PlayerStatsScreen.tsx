@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import {
   Archive,
   Copy,
+  GitMerge,
   Link,
   Pencil,
   RotateCcw,
@@ -45,6 +46,9 @@ export function PlayerStatsScreen({ playerId }: { playerId: string }) {
   const [showGuestSignInDialog, setShowGuestSignInDialog] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
+  const [showMergeDialog, setShowMergeDialog] = useState(false);
+  const [mergeTargetId, setMergeTargetId] = useState<string | null>(null);
+  const [isMerging, setIsMerging] = useState(false);
 
   const uid = repository.currentUserId;
 
@@ -80,6 +84,24 @@ export function PlayerStatsScreen({ playerId }: { playerId: string }) {
     (isGuestMode || !player.ownerUid || player.ownerUid === uid);
   const isSelfLinked =
     !isGuestMode && player != null && isHost && player.linkedUid === uid;
+  const canBeMergedIntoOther =
+    isHost &&
+    player != null &&
+    (!player.linkedUid || player.linkedUid === uid);
+
+  const mergeTargets = useMemo(() => {
+    if (!player) return [];
+    return snapshot.players
+      .filter(
+        (other) =>
+          other.id !== player.id &&
+          (isGuestMode || !other.ownerUid || other.ownerUid === uid)
+      )
+      .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  }, [snapshot.players, player, isGuestMode, uid]);
+
+  const selectedMergeTarget =
+    mergeTargets.find((p) => p.id === mergeTargetId) ?? null;
 
   const handleGenerateInvite = async () => {
     if (!player || isInviteBusy) return;
@@ -145,6 +167,25 @@ export function PlayerStatsScreen({ playerId }: { playerId: string }) {
       );
     } finally {
       setIsSigningIn(false);
+    }
+  };
+
+  const handleMergeIntoTarget = async () => {
+    if (!player || !selectedMergeTarget || isMerging) return;
+    setIsMerging(true);
+    try {
+      await repository.mergePlayers(player.id, selectedMergeTarget.id);
+      setShowMergeDialog(false);
+      setMergeTargetId(null);
+      showToast(`Merged ${player.name} into ${selectedMergeTarget.name}.`);
+      goBack();
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Could not merge players.",
+        true
+      );
+    } finally {
+      setIsMerging(false);
     }
   };
 
@@ -383,6 +424,71 @@ export function PlayerStatsScreen({ playerId }: { playerId: string }) {
         onDismiss={() => setShowUnlinkDialog(false)}
       />
 
+      {showMergeDialog && player && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => !isMerging && setShowMergeDialog(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-surface border border-line p-6 shadow-xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-lg font-bold text-ink">
+              Merge {player.name} into...
+            </h2>
+            <p className="text-sm text-ink-muted leading-relaxed">
+              Move all sessions, games, and statistics from {player.name} into
+              the selected player profile, then remove {player.name}.
+            </p>
+            <div className="max-h-60 overflow-y-auto divide-y divide-line rounded-xl border border-line bg-surface2/50">
+              {mergeTargets.map((candidate) => {
+                const selected = mergeTargetId === candidate.id;
+                return (
+                  <button
+                    key={candidate.id}
+                    type="button"
+                    disabled={isMerging}
+                    onClick={() => setMergeTargetId(candidate.id)}
+                    className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                      selected
+                        ? "bg-brand/12 text-ink font-bold"
+                        : "hover:bg-surface2 text-ink"
+                    }`}
+                  >
+                    <span className="text-sm truncate">{candidate.name}</span>
+                    <span className="text-[11px] font-semibold text-ink-muted shrink-0">
+                      {candidate.active ? "" : "Archived"}
+                      {!candidate.active && candidate.linkedUid ? " · " : ""}
+                      {candidate.linkedUid ? "Linked" : ""}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isMerging}
+                onClick={() => setShowMergeDialog(false)}
+                className="min-h-11 px-4 rounded-xl text-sm font-semibold text-ink-muted hover:bg-surface2 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isMerging || !selectedMergeTarget}
+                onClick={() => void handleMergeIntoTarget()}
+                className="min-h-11 px-4 rounded-xl bg-brand text-on-brand text-sm font-bold hover:bg-brand-strong disabled:opacity-45 cursor-pointer"
+              >
+                {isMerging ? "Merging..." : "Merge player"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <TichuTopBar title="Player Statistics" onBack={goBack} />
 
       <main className="flex-1 p-4 sm:p-6 flex justify-center">
@@ -548,6 +654,25 @@ export function PlayerStatsScreen({ playerId }: { playerId: string }) {
 
               {isHost && (
                 <>
+                  {canBeMergedIntoOther && mergeTargets.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sameNameMatch = mergeTargets.find(
+                          (c) =>
+                            c.name.trim().toLowerCase() ===
+                            player.name.trim().toLowerCase()
+                        );
+                        setMergeTargetId(sameNameMatch?.id ?? null);
+                        setShowMergeDialog(true);
+                      }}
+                      className="w-full min-h-12 px-4 rounded-xl border border-line-strong text-ink font-semibold text-sm flex items-center justify-center gap-2 hover:bg-surface2 cursor-pointer"
+                    >
+                      <GitMerge className="w-4 h-4" />
+                      <span>Merge into another player</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => setShowResetStatsDialog(true)}

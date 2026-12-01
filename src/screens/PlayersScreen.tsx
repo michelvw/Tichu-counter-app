@@ -1,11 +1,18 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, Link, Trash2, UserPlus } from "lucide-react";
+import { ChevronDown, ChevronUp, GitMerge, Link, Trash2, UserPlus } from "lucide-react";
 import { ConfirmActionDialog } from "../components/ConfirmActionDialog";
 import { TichuTopBar, TopBarLabeledAction } from "../components/LayoutShell";
 import { RankingLeaderboardCard } from "../components/RankingLeaderboardCard";
 import { useAppContext } from "../context/AppContext";
 import { Game, Player, PlayerStats } from "../domain/models";
 import { computePlayerAllTimeStats, rankPlayers } from "../domain/statsCalculator";
+
+interface DuplicateGroup {
+  key: string;
+  displayName: string;
+  target: Player;
+  duplicates: Player[];
+}
 
 export function PlayersScreen() {
   const {
@@ -27,47 +34,100 @@ export function PlayersScreen() {
   const [showSignInDialog, setShowSignInDialog] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
+  const [showMergeDuplicatesDialog, setShowMergeDuplicatesDialog] =
+    useState(false);
+  const [isMergingDuplicates, setIsMergingDuplicates] = useState(false);
 
   const uid = repository.currentUserId;
 
-  const { rankedActivePlayers, archivedPlayers, playersById } = useMemo(() => {
-    const gamesBySession: Record<string, Game[]> = {};
-    for (const g of snapshot.games) {
-      if (g.sessionId) {
-        if (!gamesBySession[g.sessionId]) gamesBySession[g.sessionId] = [];
-        gamesBySession[g.sessionId].push(g);
+  const { rankedActivePlayers, archivedPlayers, playersById, duplicateGroups } =
+    useMemo(() => {
+      const gamesBySession: Record<string, Game[]> = {};
+      for (const g of snapshot.games) {
+        if (g.sessionId) {
+          if (!gamesBySession[g.sessionId]) gamesBySession[g.sessionId] = [];
+          gamesBySession[g.sessionId].push(g);
+        }
       }
-    }
 
-    const activeWithStats: [Player, PlayerStats][] = snapshot.players
-      .filter((p) => p.active)
-      .map((p) => [
-        p,
-        computePlayerAllTimeStats(
+      const statsByPlayerId: Record<string, PlayerStats> = {};
+      for (const p of snapshot.players) {
+        statsByPlayerId[p.id] = computePlayerAllTimeStats(
           p,
           p.id,
           snapshot.sessions,
           gamesBySession
-        ),
-      ]);
+        );
+      }
 
-    const ranked = rankPlayers(
-      activeWithStats,
-      snapshot.preferences.playersRankingSort
-    );
-    const archived = snapshot.players
-      .filter((p) => !p.active)
-      .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+      const activeWithStats: [Player, PlayerStats][] = snapshot.players
+        .filter((p) => p.active)
+        .map((p) => [p, statsByPlayerId[p.id]]);
 
-    const byId: Record<string, Player> = {};
-    for (const p of snapshot.players) byId[p.id] = p;
+      const ranked = rankPlayers(
+        activeWithStats,
+        snapshot.preferences.playersRankingSort
+      );
+      const archived = snapshot.players
+        .filter((p) => !p.active)
+        .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
 
-    return {
-      rankedActivePlayers: ranked,
-      archivedPlayers: archived,
-      playersById: byId,
-    };
-  }, [snapshot]);
+      const byId: Record<string, Player> = {};
+      for (const p of snapshot.players) byId[p.id] = p;
+
+      const ownedGroups = new Map<string, Player[]>();
+      for (const p of snapshot.players) {
+        if (p.ownerUid && p.ownerUid !== uid) continue;
+        const key = p.name.trim().toLowerCase();
+        if (!key) continue;
+        const list = ownedGroups.get(key) ?? [];
+        list.push(p);
+        ownedGroups.set(key, list);
+      }
+
+      const dupGroups: DuplicateGroup[] = [];
+      for (const [key, group] of ownedGroups.entries()) {
+        if (group.length < 2) continue;
+        const sorted = [...group].sort((a, b) => {
+          const aOtherLink = a.linkedUid && a.linkedUid !== uid ? 1 : 0;
+          const bOtherLink = b.linkedUid && b.linkedUid !== uid ? 1 : 0;
+          if (aOtherLink !== bOtherLink) return bOtherLink - aOtherLink;
+          const aSelfLink = a.linkedUid === uid ? 1 : 0;
+          const bSelfLink = b.linkedUid === uid ? 1 : 0;
+          if (aSelfLink !== bSelfLink) return bSelfLink - aSelfLink;
+          if (a.active !== b.active) return a.active ? -1 : 1;
+          const aGames = statsByPlayerId[a.id]?.gamesPlayed ?? 0;
+          const bGames = statsByPlayerId[b.id]?.gamesPlayed ?? 0;
+          if (aGames !== bGames) return bGames - aGames;
+          return a.createdAt - b.createdAt;
+        });
+
+        const target = sorted[0];
+        const mergeableDups = sorted.slice(1).filter((dup) => {
+          if (dup.linkedUid && dup.linkedUid !== uid) return false;
+          const sameSession = snapshot.sessions.some(
+            (s) => s.playerIds.includes(dup.id) && s.playerIds.includes(target.id)
+          );
+          return !sameSession;
+        });
+
+        if (mergeableDups.length > 0) {
+          dupGroups.push({
+            key,
+            displayName: target.name,
+            target,
+            duplicates: mergeableDups,
+          });
+        }
+      }
+
+      return {
+        rankedActivePlayers: ranked,
+        archivedPlayers: archived,
+        playersById: byId,
+        duplicateGroups: dupGroups,
+      };
+    }, [snapshot, uid]);
 
   const handleAddPlayer = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,6 +174,35 @@ export function PlayersScreen() {
       );
     } finally {
       setIsSigningIn(false);
+    }
+  };
+
+  const handleMergeAllDuplicates = async () => {
+    if (isMergingDuplicates || duplicateGroups.length === 0) return;
+    setIsMergingDuplicates(true);
+    let mergedCount = 0;
+    try {
+      for (const group of duplicateGroups) {
+        for (const dup of group.duplicates) {
+          await repository.mergePlayers(dup.id, group.target.id);
+          mergedCount++;
+        }
+      }
+      setShowMergeDuplicatesDialog(false);
+      showToast(
+        `Merged ${mergedCount} duplicate ${
+          mergedCount === 1 ? "player" : "players"
+        }.`
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : "Could not merge duplicate players.",
+        true
+      );
+    } finally {
+      setIsMergingDuplicates(false);
     }
   };
 
@@ -237,6 +326,64 @@ export function PlayersScreen() {
         </div>
       )}
 
+      {showMergeDuplicatesDialog && duplicateGroups.length > 0 && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          onClick={() =>
+            !isMergingDuplicates && setShowMergeDuplicatesDialog(false)
+          }
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-surface border border-line p-6 shadow-xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-lg font-bold text-ink">
+              Merge duplicate players
+            </h2>
+            <p className="text-sm text-ink-muted leading-relaxed">
+              Combine duplicate player profiles into one entry each. All
+              sessions, games, and statistics from the duplicates will be moved
+              into the kept profile.
+            </p>
+            <div className="max-h-56 overflow-y-auto divide-y divide-line rounded-xl border border-line bg-surface2/60">
+              {duplicateGroups.map((group) => (
+                <div
+                  key={group.key}
+                  className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-sm"
+                >
+                  <span className="font-semibold text-ink truncate">
+                    {group.displayName}
+                  </span>
+                  <span className="text-xs font-mono text-ink-muted shrink-0">
+                    {group.duplicates.length + 1} entries → 1
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isMergingDuplicates}
+                onClick={() => setShowMergeDuplicatesDialog(false)}
+                className="min-h-11 px-4 rounded-xl text-sm font-semibold text-ink-muted hover:bg-surface2 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isMergingDuplicates}
+                onClick={() => void handleMergeAllDuplicates()}
+                className="min-h-11 px-4 rounded-xl bg-brand text-on-brand text-sm font-bold hover:bg-brand-strong disabled:opacity-55 cursor-pointer"
+              >
+                {isMergingDuplicates ? "Merging..." : "Merge all duplicates"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <TichuTopBar
         title="Players"
         trailingActions={
@@ -278,6 +425,35 @@ export function PlayersScreen() {
               <span>Add</span>
             </button>
           </form>
+
+          {duplicateGroups.length > 0 && (
+            <div className="rounded-2xl bg-surface border border-brand/35 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <div className="text-sm font-bold text-ink flex items-center gap-1.5">
+                  <GitMerge className="w-4 h-4 text-brand shrink-0" />
+                  <span>Duplicate players found</span>
+                </div>
+                <p className="text-xs text-ink-muted leading-relaxed">
+                  {duplicateGroups.length}{" "}
+                  {duplicateGroups.length === 1 ? "player has" : "players have"}{" "}
+                  duplicate entries (
+                  {duplicateGroups
+                    .slice(0, 3)
+                    .map((g) => g.displayName)
+                    .join(", ")}
+                  {duplicateGroups.length > 3 ? ", ..." : ""}). Merge them to
+                  combine their stats and history.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMergeDuplicatesDialog(true)}
+                className="min-h-11 px-4 rounded-xl bg-brand text-on-brand text-xs sm:text-sm font-bold hover:bg-brand-strong shrink-0 cursor-pointer transition-colors"
+              >
+                Review &amp; merge
+              </button>
+            </div>
+          )}
 
           <RankingLeaderboardCard
             title="Player leaderboard"

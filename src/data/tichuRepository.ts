@@ -51,6 +51,7 @@ export interface TichuRepository {
   claimPlayerInvite(rawCode: string): Promise<string>;
   linkSelfToPlayer(playerId: string): Promise<void>;
   unlinkPlayer(playerId: string): Promise<void>;
+  mergePlayers(sourcePlayerId: string, targetPlayerId: string): Promise<void>;
 
   // Sessions
   startSession(playerIds: string[], lineup: Lineup): Promise<[Session, Game]>;
