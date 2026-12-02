@@ -164,6 +164,35 @@ service cloud.firestore {
         data.startedAtMs is int && data.startedAtMs >= 0 &&
         (!('endedAtMs' in data) || (data.endedAtMs is int && data.endedAtMs >= 0)) &&
         data.expiresAtMs is int && data.expiresAtMs > 0 &&
+        (!('sessionStartedAtMs' in data) || (data.sessionStartedAtMs is int && data.sessionStartedAtMs >= 0)) &&
+        (!('sessionPauseLog' in data) || (data.sessionPauseLog is list && data.sessionPauseLog.size() <= 500)) &&
+        (!('sessionGamesPlayed' in data) || (data.sessionGamesPlayed is int && data.sessionGamesPlayed >= 0 && data.sessionGamesPlayed <= 1000)) &&
+        (!('sessionPlayerStats' in data) || (
+          data.sessionPlayerStats is list &&
+          data.sessionPlayerStats.size() <= 10 &&
+          (
+            data.sessionPlayerStats.size() == 0 ||
+            (
+              data.sessionPlayerStats[0] is map &&
+              data.sessionPlayerStats[0].playerId is string &&
+              data.sessionPlayerStats[0].playerName is string &&
+              data.sessionPlayerStats[0].gamesPlayed is int &&
+              data.sessionPlayerStats[0].totalPoints is int
+            )
+          )
+        )) &&
+        (!('sessionGameSummaries' in data) || (
+          data.sessionGameSummaries is list &&
+          data.sessionGameSummaries.size() <= 200 &&
+          (
+            data.sessionGameSummaries.size() == 0 ||
+            (
+              data.sessionGameSummaries[0] is map &&
+              data.sessionGameSummaries[0].gameId is string &&
+              data.sessionGameSummaries[0].summaryText is string
+            )
+          )
+        )) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -448,7 +477,10 @@ service cloud.firestore {
           'team0', 'team1', 'team2', 'fixedTeam', 'pool', 'firstRestingTeam',
           'winner', 'pendingNextGame', 'finalScores', 'nextDealerName',
           'sittingOutName', 'playerNames', 'rounds', 'startedAtMs',
-          'endedAtMs', 'expiresAtMs', 'createdAt', 'updatedAt'
+          'endedAtMs', 'expiresAtMs',
+          'sessionStartedAtMs', 'sessionPauseLog', 'sessionGamesPlayed',
+          'sessionPlayerStats', 'sessionGameSummaries',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidLiveShare(incoming()) &&
         exists(/databases/$(database)/documents/games/$(incoming().gameId)) &&
@@ -484,7 +516,10 @@ service cloud.firestore {
               'teamAName', 'teamBName', 'teamCName', 'team0', 'team1', 'team2',
               'fixedTeam', 'pool', 'firstRestingTeam', 'winner', 'pendingNextGame',
               'finalScores', 'nextDealerName', 'sittingOutName', 'playerNames',
-              'rounds', 'startedAtMs', 'endedAtMs', 'expiresAtMs', 'updatedAt'
+              'rounds', 'startedAtMs', 'endedAtMs', 'expiresAtMs',
+              'sessionStartedAtMs', 'sessionPauseLog', 'sessionGamesPlayed',
+              'sessionPlayerStats', 'sessionGameSummaries',
+              'updatedAt'
             ])
           ) ||
           // Action 2: Host ends live sharing (terminal state)

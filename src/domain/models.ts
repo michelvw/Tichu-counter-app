@@ -379,6 +379,19 @@ export function parseLiveShareStatus(
   return "ended";
 }
 
+export interface LiveSharePlayerStat {
+  playerId: string;
+  playerName: string;
+  stats: PlayerStats;
+}
+
+export interface LiveShareGameSummary {
+  gameId: string;
+  gameNumber: number;
+  summaryText: string;
+  isFinished: boolean;
+}
+
 export interface LiveShare {
   id: string;
   ownerUid: string;
@@ -406,5 +419,10 @@ export interface LiveShare {
   endedAt: number | null;
   expiresAtMs: number;
   updatedAtMs: number | null;
+  sessionStartedAt?: number | null;
+  sessionPauseLog?: PauseInterval[];
+  sessionGamesPlayed?: number | null;
+  sessionPlayerStats?: LiveSharePlayerStat[];
+  sessionGameSummaries?: LiveShareGameSummary[];
 }
 

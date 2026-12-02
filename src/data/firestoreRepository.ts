@@ -36,8 +36,11 @@ import {
   Game,
   Lineup,
   LiveShare,
+  LiveShareGameSummary,
+  LiveSharePlayerStat,
   MAX_GROUP_NAME_LENGTH,
   normalizePlayerGroups,
+  PauseInterval,
   PendingGuestData,
   Player,
   PlayerInvite,
@@ -54,6 +57,8 @@ import {
   applyRoundToTwoTeamTotals,
   evaluateThreeTeamWinner,
 } from "../domain/scoringEngine";
+import { computePlayerSessionStats } from "../domain/statsCalculator";
+import { formatSessionGameSummary } from "../utils/sessionUiHelpers";
 import { decodeWithPreview, encodeBackup } from "./backupSerializer";
 import { auth, db } from "./firebaseClient";
 import {
@@ -504,12 +509,44 @@ export class FirestoreTichuRepository implements TichuRepository {
         : null;
 
     let gameNumber: number | null = null;
+    let sessionStartedAt: number | null = null;
+    let sessionPauseLog: PauseInterval[] | undefined = undefined;
+    let sessionGamesPlayed: number | null = null;
+    let sessionPlayerStats: LiveSharePlayerStat[] | undefined = undefined;
+    let sessionGameSummaries: LiveShareGameSummary[] | undefined = undefined;
+
     if (session) {
       const sorted = [...sessionGames].sort(
         (a, b) => a.startedAt - b.startedAt
       );
       const idx = sorted.findIndex((g) => g.id === game.id);
       gameNumber = idx >= 0 ? idx + 1 : Math.max(1, sorted.length);
+      sessionStartedAt = session.startedAt;
+      sessionPauseLog = session.pauseLog;
+      sessionGamesPlayed = sorted.filter((g) => g.winner != null).length;
+      sessionPlayerStats = session.playerIds.slice(0, 10).map((pid) => {
+        const displayName =
+          playersById[pid]?.name ??
+          session.playerNames[pid] ??
+          game.playerNames[pid] ??
+          "(removed player)";
+        return {
+          playerId: pid,
+          playerName: displayName.slice(0, 60),
+          stats: computePlayerSessionStats(playersById[pid], pid, sorted),
+        };
+      });
+      sessionGameSummaries = sorted.map((g, gIdx) => ({
+        gameId: g.id,
+        gameNumber: gIdx + 1,
+        summaryText: formatSessionGameSummary(
+          g,
+          gIdx + 1,
+          playersById,
+          session.playerNames
+        ),
+        isFinished: g.winner != null,
+      }));
     }
 
     const status: LiveShare["status"] =
@@ -545,6 +582,11 @@ export class FirestoreTichuRepository implements TichuRepository {
       endedAt: game.endedAt,
       expiresAtMs,
       updatedAtMs: Date.now(),
+      sessionStartedAt,
+      sessionPauseLog,
+      sessionGamesPlayed,
+      sessionPlayerStats,
+      sessionGameSummaries,
     };
   }
 
@@ -654,7 +696,8 @@ export class FirestoreTichuRepository implements TichuRepository {
   private async syncLiveShareForGame(
     game: Game,
     overrideSession?: Session | null,
-    overridePlayersById?: Record<string, Player>
+    overridePlayersById?: Record<string, Player>,
+    overrideSessionGames?: Game[]
   ): Promise<void> {
     try {
       const nowMs = Date.now();
@@ -679,14 +722,16 @@ export class FirestoreTichuRepository implements TichuRepository {
           ? this.sessions.find((s) => s.id === game.sessionId) ?? null
           : null);
 
-      const sessionGames = game.sessionId
-        ? [
-            ...this.games.filter(
-              (g) => g.sessionId === game.sessionId && g.id !== game.id
-            ),
-            game,
-          ]
-        : [];
+      const sessionGames =
+        overrideSessionGames ??
+        (game.sessionId
+          ? [
+              ...this.games.filter(
+                (g) => g.sessionId === game.sessionId && g.id !== game.id
+              ),
+              game,
+            ]
+          : []);
 
       await Promise.all(
         matching.map((share) => {
@@ -711,7 +756,8 @@ export class FirestoreTichuRepository implements TichuRepository {
 
   private async syncLiveShareSessionStatus(
     sessionId: string,
-    status: "live" | "paused"
+    status: "live" | "paused",
+    pauseLog: PauseInterval[]
   ): Promise<void> {
     try {
       const nowMs = Date.now();
@@ -722,10 +768,12 @@ export class FirestoreTichuRepository implements TichuRepository {
           s.sessionId === sessionId
       );
       if (matching.length === 0) return;
+      const serializedPauseLog = pauseLogToMaps(pauseLog);
       await Promise.all(
         matching.map((share) =>
           updateDoc(doc(this.liveSharesCol, share.id), {
             status,
+            sessionPauseLog: serializedPauseLog,
             updatedAt: serverNowField(),
           })
         )
@@ -2235,7 +2283,7 @@ export class FirestoreTichuRepository implements TichuRepository {
         pauseLog: pauseLogToMaps(updatedLog),
         updatedAt: serverNowField(),
       });
-      await this.syncLiveShareSessionStatus(sessionId, "paused");
+      await this.syncLiveShareSessionStatus(sessionId, "paused", updatedLog);
     } catch (error) {
       if (isPermissionDeniedError(error)) {
         handleFirestoreError(error, OperationType.UPDATE, path);
@@ -2272,7 +2320,7 @@ export class FirestoreTichuRepository implements TichuRepository {
         pauseLog: pauseLogToMaps(updatedLog),
         updatedAt: serverNowField(),
       });
-      await this.syncLiveShareSessionStatus(sessionId, "live");
+      await this.syncLiveShareSessionStatus(sessionId, "live", updatedLog);
     } catch (error) {
       if (isPermissionDeniedError(error)) {
         handleFirestoreError(error, OperationType.UPDATE, path);
@@ -2571,6 +2619,32 @@ export class FirestoreTichuRepository implements TichuRepository {
         });
       }
       await this.endLiveSharesForGame(gameId);
+      if (game.sessionId) {
+        const remainingSessionGames = this.games.filter(
+          (g) => g.sessionId === game.sessionId && g.id !== gameId
+        );
+        const activeSessionShare = this.liveShares.find(
+          (s) =>
+            s.status !== "ended" &&
+            s.expiresAtMs > Date.now() &&
+            s.sessionId === game.sessionId &&
+            s.gameId !== gameId
+        );
+        if (activeSessionShare) {
+          const mirroredGame =
+            remainingSessionGames.find(
+              (g) => g.id === activeSessionShare.gameId
+            ) ?? remainingSessionGames[remainingSessionGames.length - 1];
+          if (mirroredGame) {
+            await this.syncLiveShareForGame(
+              mirroredGame,
+              undefined,
+              undefined,
+              remainingSessionGames
+            );
+          }
+        }
+      }
     } catch (error) {
       if (isPermissionDeniedError(error)) {
         handleFirestoreError(error, OperationType.DELETE, path);

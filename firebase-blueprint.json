@@ -204,6 +204,11 @@
         "startedAtMs": { "type": "integer" },
         "endedAtMs": { "type": "integer" },
         "expiresAtMs": { "type": "integer", "description": "Epoch millis after which the public share link expires." },
+        "sessionStartedAtMs": { "type": "integer", "description": "Optional session start epoch millis when sharing a session." },
+        "sessionPauseLog": { "type": "array", "description": "Optional session pause intervals (max 500) for accurate session duration." },
+        "sessionGamesPlayed": { "type": "integer", "description": "Count of finished games in the mirrored session." },
+        "sessionPlayerStats": { "type": "array", "description": "Aggregated PlayerStats entries for session players (max 10)." },
+        "sessionGameSummaries": { "type": "array", "description": "Summary rows for games in the mirrored session (max 200)." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
       },

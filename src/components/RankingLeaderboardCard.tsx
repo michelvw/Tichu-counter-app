@@ -11,7 +11,7 @@ interface RankingLeaderboardCardProps {
   rankings: RankedPlayerEntry[];
   selectedMetric: RankingMetricId;
   onSelectMetric: (metric: RankingMetricId) => void;
-  onPlayerClick: (playerId: string) => void;
+  onPlayerClick?: (playerId: string) => void;
   emptyText?: string;
   badgeForPlayer?: (playerId: string) => string | null;
 }
@@ -99,13 +99,8 @@ export function RankingLeaderboardCard({
           <div className="divide-y divide-line">
             {rankings.map((entry, idx) => {
               const badge = badgeForPlayer?.(entry.playerId);
-              return (
-                <button
-                  key={entry.playerId}
-                  type="button"
-                  onClick={() => onPlayerClick(entry.playerId)}
-                  className="w-full min-h-[54px] px-3.5 py-2.5 flex items-center gap-3 text-left hover:bg-surface2/70 active:bg-surface2 cursor-pointer transition-colors"
-                >
+              const content = (
+                <>
                   <span
                     className={`w-7 h-7 shrink-0 rounded-full flex items-center justify-center font-mono text-[13px] font-bold tabular-nums ${
                       idx === 0
@@ -130,7 +125,31 @@ export function RankingLeaderboardCard({
                   <span className="font-mono text-[13px] font-semibold text-ink-muted tabular-nums shrink-0">
                     {entry.formattedValue}
                   </span>
-                  <ChevronRight className="w-4 h-4 text-ink-faint shrink-0" />
+                  {onPlayerClick && (
+                    <ChevronRight className="w-4 h-4 text-ink-faint shrink-0" />
+                  )}
+                </>
+              );
+
+              if (!onPlayerClick) {
+                return (
+                  <div
+                    key={entry.playerId}
+                    className="w-full min-h-[54px] px-3.5 py-2.5 flex items-center gap-3 text-left"
+                  >
+                    {content}
+                  </div>
+                );
+              }
+
+              return (
+                <button
+                  key={entry.playerId}
+                  type="button"
+                  onClick={() => onPlayerClick(entry.playerId)}
+                  className="w-full min-h-[54px] px-3.5 py-2.5 flex items-center gap-3 text-left hover:bg-surface2/70 active:bg-surface2 cursor-pointer transition-colors"
+                >
+                  {content}
                 </button>
               );
             })}

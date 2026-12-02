@@ -1,11 +1,12 @@
-import { useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, History, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ChevronDown, ChevronUp, FolderKanban, History, Trash2 } from "lucide-react";
 import { ConfirmActionDialog } from "../components/ConfirmActionDialog";
 import { EmptyStateCard } from "../components/EmptyStateCard";
-import { TichuTopBar } from "../components/LayoutShell";
+import { TichuTopBar, TopBarLabeledAction } from "../components/LayoutShell";
+import { ManageGroupsDialog } from "../components/ManageGroupsDialog";
 import { RankingLeaderboardCard } from "../components/RankingLeaderboardCard";
 import { useAppContext } from "../context/AppContext";
-import { Player } from "../domain/models";
+import { collectPlayerGroupNames, Player } from "../domain/models";
 import {
   SessionDetailUiModel,
   SessionGameRowItem,
@@ -13,32 +14,105 @@ import {
   buildSessionDetail,
 } from "../utils/sessionUiHelpers";
 
+interface HistorySessionItem {
+  detail: SessionDetailUiModel;
+  groupNames: string[];
+  groupKeys: Set<string>;
+}
+
 export function SessionHistoryScreen() {
   const { repository, snapshot, goBack, navigate, showToast } = useAppContext();
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [selectedGroupFilter, setSelectedGroupFilter] =
+    useState<string>("__all__");
+  const [showGroupsDialog, setShowGroupsDialog] = useState(false);
   const [sessionToDelete, setSessionToDelete] =
     useState<SessionDetailUiModel | null>(null);
   const [gameToDelete, setGameToDelete] = useState<SessionGameRowItem | null>(
     null
   );
 
-  const historySessions = useMemo(() => {
-    const playersById: Record<string, Player> = {};
-    for (const p of snapshot.players) playersById[p.id] = p;
+  const playersById = useMemo(() => {
+    const map: Record<string, Player> = {};
+    for (const p of snapshot.players) map[p.id] = p;
+    return map;
+  }, [snapshot.players]);
 
+  const groupNames = useMemo(
+    () => collectPlayerGroupNames(snapshot.players),
+    [snapshot.players]
+  );
+
+  const historyItems = useMemo<HistorySessionItem[]>(() => {
     return snapshot.sessions
       .filter((s) => s.status === "ended")
       .sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt))
-      .map((s) =>
-        buildSessionDetail(
+      .map((s) => {
+        const detail = buildSessionDetail(
           s,
           snapshot.games,
           playersById,
           snapshot.preferences.sessionRankingSort,
           repository.currentUserId
-        )
-      );
-  }, [snapshot, repository.currentUserId]);
+        );
+        const groupMap = new Map<string, string>();
+        const participantIds = new Set<string>([
+          ...s.playerIds,
+          ...detail.rankings.map((r) => r.playerId),
+        ]);
+        for (const pid of participantIds) {
+          for (const g of playersById[pid]?.groups ?? []) {
+            const trimmed = g.trim();
+            if (!trimmed) continue;
+            const key = trimmed.toLowerCase();
+            if (!groupMap.has(key)) groupMap.set(key, trimmed);
+          }
+        }
+        const sortedGroups = Array.from(groupMap.values()).sort((a, b) =>
+          a.toLowerCase().localeCompare(b.toLowerCase())
+        );
+        return {
+          detail,
+          groupNames: sortedGroups,
+          groupKeys: new Set(groupMap.keys()),
+        };
+      });
+  }, [
+    snapshot.sessions,
+    snapshot.games,
+    snapshot.preferences.sessionRankingSort,
+    playersById,
+    repository.currentUserId,
+  ]);
+
+  const ungroupedCount = useMemo(
+    () => historyItems.filter((item) => item.groupKeys.size === 0).length,
+    [historyItems]
+  );
+
+  useEffect(() => {
+    if (
+      selectedGroupFilter !== "__all__" &&
+      selectedGroupFilter !== "__ungrouped__" &&
+      !groupNames.some(
+        (g) => g.toLowerCase() === selectedGroupFilter.toLowerCase()
+      )
+    ) {
+      setSelectedGroupFilter("__all__");
+    }
+    if (selectedGroupFilter === "__ungrouped__" && ungroupedCount === 0) {
+      setSelectedGroupFilter("__all__");
+    }
+  }, [selectedGroupFilter, groupNames, ungroupedCount]);
+
+  const filteredSessions = useMemo(() => {
+    if (selectedGroupFilter === "__all__") return historyItems;
+    if (selectedGroupFilter === "__ungrouped__") {
+      return historyItems.filter((item) => item.groupKeys.size === 0);
+    }
+    const key = selectedGroupFilter.toLowerCase();
+    return historyItems.filter((item) => item.groupKeys.has(key));
+  }, [historyItems, selectedGroupFilter]);
 
   const toggleExpanded = (id: string) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -94,18 +168,122 @@ export function SessionHistoryScreen() {
         onDismiss={() => setGameToDelete(null)}
       />
 
-      <TichuTopBar title="Session History" onBack={goBack} />
+      <ManageGroupsDialog
+        open={showGroupsDialog}
+        onDismiss={() => setShowGroupsDialog(false)}
+      />
+
+      <TichuTopBar
+        title="Session History"
+        onBack={goBack}
+        trailingActions={
+          <TopBarLabeledAction
+            icon={<FolderKanban className="w-5 h-5" />}
+            label="Groups"
+            onClick={() => setShowGroupsDialog(true)}
+          />
+        }
+      />
 
       <main className="flex-1 p-4 sm:p-6 flex justify-center">
         <div className="w-full max-w-[620px] space-y-3">
-          {historySessions.length === 0 ? (
+          {historyItems.length > 0 && (
+            groupNames.length > 0 ? (
+              <div
+                className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                role="tablist"
+                aria-label="Filter session history by player group"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selectedGroupFilter === "__all__"}
+                  onClick={() => setSelectedGroupFilter("__all__")}
+                  className={`min-h-9 px-3 rounded-xl text-xs font-semibold border whitespace-nowrap transition-colors cursor-pointer ${
+                    selectedGroupFilter === "__all__"
+                      ? "bg-brand text-on-brand border-brand"
+                      : "bg-surface border-line-strong text-ink-muted hover:bg-surface2 hover:text-ink"
+                  }`}
+                >
+                  All ({historyItems.length})
+                </button>
+                {groupNames.map((gName) => {
+                  const key = gName.toLowerCase();
+                  const isSelectedTab =
+                    selectedGroupFilter.toLowerCase() === key;
+                  const count = historyItems.filter((item) =>
+                    item.groupKeys.has(key)
+                  ).length;
+                  return (
+                    <button
+                      key={gName}
+                      type="button"
+                      role="tab"
+                      aria-selected={isSelectedTab}
+                      onClick={() => setSelectedGroupFilter(gName)}
+                      className={`min-h-9 px-3 rounded-xl text-xs font-semibold border whitespace-nowrap transition-colors cursor-pointer ${
+                        isSelectedTab
+                          ? "bg-brand text-on-brand border-brand"
+                          : "bg-surface border-line-strong text-ink-muted hover:bg-surface2 hover:text-ink"
+                      }`}
+                    >
+                      {gName} ({count})
+                    </button>
+                  );
+                })}
+                {ungroupedCount > 0 && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={selectedGroupFilter === "__ungrouped__"}
+                    onClick={() => setSelectedGroupFilter("__ungrouped__")}
+                    className={`min-h-9 px-3 rounded-xl text-xs font-semibold border whitespace-nowrap transition-colors cursor-pointer ${
+                      selectedGroupFilter === "__ungrouped__"
+                        ? "bg-brand text-on-brand border-brand"
+                        : "bg-surface border-line-strong text-ink-muted hover:bg-surface2 hover:text-ink"
+                    }`}
+                  >
+                    Ungrouped ({ungroupedCount})
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-3 rounded-2xl bg-surface border border-line px-3.5 py-2.5">
+                <span className="text-xs text-ink-muted">
+                  Group your players to filter session history by group.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowGroupsDialog(true)}
+                  className="min-h-9 px-3 rounded-xl border border-line-strong bg-surface2 text-xs font-bold text-brand hover:bg-brand/10 shrink-0 flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <FolderKanban className="w-3.5 h-3.5" />
+                  <span>Set up groups</span>
+                </button>
+              </div>
+            )
+          )}
+
+          {historyItems.length === 0 ? (
             <EmptyStateCard
               icon={<History className="w-10 h-10" />}
               title="No sessions yet"
               subtitle="Ended sessions will appear here with per-session leaderboards and archived games."
             />
+          ) : filteredSessions.length === 0 ? (
+            <EmptyStateCard
+              icon={<History className="w-10 h-10" />}
+              title={
+                selectedGroupFilter === "__ungrouped__"
+                  ? "No ungrouped sessions"
+                  : `No sessions for "${selectedGroupFilter}"`
+              }
+              subtitle="Historic sessions appear here whenever at least one participating player belongs to this group."
+              actionLabel="Show all sessions"
+              onAction={() => setSelectedGroupFilter("__all__")}
+            />
           ) : (
-            historySessions.map((session) => {
+            filteredSessions.map(({ detail: session, groupNames: sGroups }) => {
               const expanded = Boolean(expandedIds[session.sessionId]);
               const formattedDate = new Intl.DateTimeFormat(undefined, {
                 dateStyle: "medium",
@@ -137,6 +315,12 @@ export function SessionHistoryScreen() {
                         {session.games.length} game
                         {session.games.length === 1 ? "" : "s"} ·{" "}
                         {session.durationText}
+                        {sGroups.length > 0 && (
+                          <span className="text-ink-faint">
+                            {" "}
+                            · {sGroups.join(", ")}
+                          </span>
+                        )}
                       </div>
                     </div>
                     {expanded ? (

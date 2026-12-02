@@ -28,6 +28,7 @@ export interface SessionDetailUiModel {
   status: SessionStatus;
   isOwnedByCurrentUser: boolean;
   startedAt: number;
+  playerIds: string[];
   playerNamesLine: string;
   gamesPlayedCount: number;
   durationText: string;
@@ -49,6 +50,52 @@ export function resolvePlayerName(
     fallbackNames[id] ??
     fallback
   );
+}
+
+export function formatSessionGameSummary(
+  g: Game,
+  gameNumber: number,
+  playersById: Record<string, Player>,
+  sessionPlayerNames: Record<string, string> = {}
+): string {
+  const gameNames =
+    Object.keys(g.playerNames).length > 0 ? g.playerNames : sessionPlayerNames;
+  const name = (id: string) =>
+    resolvePlayerName(id, playersById, gameNames, sessionPlayerNames);
+
+  let label = `Game ${gameNumber}`;
+  if (
+    g.mode === "threeTeams" &&
+    (g.winner === "A" || g.winner === "B" || g.winner === "C")
+  ) {
+    const wIdx = g.winner === "A" ? 0 : g.winner === "B" ? 1 : 2;
+    const wNames = (g.teams[wIdx] ?? []).map(name).join(" & ");
+    label += ` · won by ${wNames}`;
+    if (g.finalScores) {
+      label += ` (${g.finalScores.teamA} - ${g.finalScores.teamB} - ${
+        g.finalScores.teamC ?? 0
+      })`;
+    }
+  } else if (g.winner === "A" || g.winner === "B") {
+    const wNames =
+      g.mode === "rotation"
+        ? (g.winner === "A" ? g.fixedTeam : g.pool)
+            .map(name)
+            .join(g.winner === "A" ? " & " : ", ")
+        : (g.teams[g.winner === "A" ? 0 : 1] ?? []).map(name).join(" & ");
+    label += ` · won by ${wNames}`;
+    if (g.finalScores) {
+      label += ` (${g.finalScores.teamA} - ${g.finalScores.teamB})`;
+    }
+  } else if (g.winner === "tie") {
+    label += " · tied";
+    if (g.finalScores) {
+      label += ` (${g.finalScores.teamA} - ${g.finalScores.teamB})`;
+    }
+  } else {
+    label += " · in progress";
+  }
+  return label;
 }
 
 export function buildLineupSummary(
@@ -102,59 +149,25 @@ export function buildSessionDetail(
     rankingSort
   );
 
-  const gameItems: SessionGameRowItem[] = sGames.map((g, idx) => {
-    const gameNames =
-      Object.keys(g.playerNames).length > 0 ? g.playerNames : session.playerNames;
-    const name = (id: string) =>
-      resolvePlayerName(id, playersById, gameNames, session.playerNames);
-
-    let label = `Game ${idx + 1}`;
-    if (
-      g.mode === "threeTeams" &&
-      (g.winner === "A" || g.winner === "B" || g.winner === "C")
-    ) {
-      const wIdx = g.winner === "A" ? 0 : g.winner === "B" ? 1 : 2;
-      const wNames = (g.teams[wIdx] ?? []).map(name).join(" & ");
-      label += ` · won by ${wNames}`;
-      if (g.finalScores) {
-        label += ` (${g.finalScores.teamA} - ${g.finalScores.teamB} - ${
-          g.finalScores.teamC ?? 0
-        })`;
-      }
-    } else if (g.winner === "A" || g.winner === "B") {
-      const wNames =
-        g.mode === "rotation"
-          ? (g.winner === "A" ? g.fixedTeam : g.pool)
-              .map(name)
-              .join(g.winner === "A" ? " & " : ", ")
-          : (g.teams[g.winner === "A" ? 0 : 1] ?? []).map(name).join(" & ");
-      label += ` · won by ${wNames}`;
-      if (g.finalScores) {
-        label += ` (${g.finalScores.teamA} - ${g.finalScores.teamB})`;
-      }
-    } else if (g.winner === "tie") {
-      label += " · tied";
-      if (g.finalScores) {
-        label += ` (${g.finalScores.teamA} - ${g.finalScores.teamB})`;
-      }
-    } else {
-      label += " · in progress";
-    }
-
-    return {
-      gameId: g.id,
-      gameNumber: idx + 1,
-      summaryText: label,
-      canViewRounds: g.winner != null && g.rounds.length > 0,
-      canDelete: g.winner != null && isHost,
-    };
-  });
+  const gameItems: SessionGameRowItem[] = sGames.map((g, idx) => ({
+    gameId: g.id,
+    gameNumber: idx + 1,
+    summaryText: formatSessionGameSummary(
+      g,
+      idx + 1,
+      playersById,
+      session.playerNames
+    ),
+    canViewRounds: g.winner != null && g.rounds.length > 0,
+    canDelete: g.winner != null && isHost,
+  }));
 
   return {
     sessionId: session.id,
     status: session.status,
     isOwnedByCurrentUser: isHost,
     startedAt: session.startedAt,
+    playerIds: session.playerIds,
     playerNamesLine: session.playerIds
       .map((id) => resolvePlayerName(id, playersById, session.playerNames))
       .join(" · "),

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  BarChart3,
   ExternalLink,
   Eye,
   EyeOff,
@@ -13,6 +14,7 @@ import {
 } from "lucide-react";
 import { EmptyStateCard } from "../components/EmptyStateCard";
 import { TichuTopBar, TopBarLabeledAction } from "../components/LayoutShell";
+import { RankingLeaderboardCard } from "../components/RankingLeaderboardCard";
 import {
   RoundChartCard,
   RoundChartData,
@@ -32,6 +34,10 @@ import { getRoundLineup } from "../domain/lineupGenerator";
 import {
   Game,
   LiveShare,
+  Player,
+  PlayerStats,
+  RankingMetricId,
+  Session,
   TICHU_CALL_META,
   tichuCallFromMod,
 } from "../domain/models";
@@ -39,8 +45,14 @@ import {
   formatTwoTeamWinMessage,
   thresholdReachedTwoTeamIndices,
 } from "../domain/scoringEngine";
+import {
+  computeSessionDurationMs,
+  formatDuration,
+  rankPlayers,
+} from "../domain/statsCalculator";
+import { SummaryMetricCard } from "../utils/sessionUiHelpers";
 
-type ViewerTab = "scoreboard" | "chart" | "rounds";
+type ViewerTab = "scoreboard" | "chart" | "rounds" | "session";
 
 const TEAM_TEXT_CLASSES = ["text-team-a", "text-team-b", "text-team-c"] as const;
 const TEAM_TOP_CLASSES = ["bg-team-a", "bg-team-b", "bg-team-c"] as const;
@@ -106,12 +118,31 @@ export function LiveViewerScreen({
   });
   const [viewTab, setViewTab] = useState<ViewerTab>("scoreboard");
   const [chipsVisible, setChipsVisible] = useState(true);
+  const [sessionSort, setSessionSort] =
+    useState<RankingMetricId>("totalPoints");
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const unsub = subscribeToLiveShare(shareId, setLoadState);
     return () => unsub();
   }, [shareId]);
+
+  const share = loadState.kind === "ready" ? loadState.share : null;
+  const hasSessionTab = Boolean(share?.sessionId);
+
+  useEffect(() => {
+    if (viewTab === "session" && share && !share.sessionId) {
+      setViewTab("scoreboard");
+    }
+  }, [viewTab, share]);
+
+  useEffect(() => {
+    if (!share?.sessionId || share.status === "ended") return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, [share?.sessionId, share?.status]);
 
   const showNotice = (msg: string) => {
     setNotice(msg);
@@ -141,8 +172,6 @@ export function LiveViewerScreen({
       showNotice("Copy the URL from your browser address bar to share.");
     }
   };
-
-  const share = loadState.kind === "ready" ? loadState.share : null;
 
   const derived = useMemo(() => {
     if (!share) return null;
@@ -364,6 +393,65 @@ export function LiveViewerScreen({
     };
   }, [share, chipsVisible]);
 
+  const sessionStatsDerived = useMemo(() => {
+    if (!share || !share.sessionId) return null;
+    const entries = share.sessionPlayerStats ?? [];
+    const rankings = rankPlayers(
+      entries.map((entry): [Player, PlayerStats] => [
+        {
+          id: entry.playerId,
+          name: entry.playerName,
+          active: true,
+          createdAt: 0,
+          statsResetAt: null,
+          ownerUid: share.ownerUid,
+          linkedUid: null,
+          linkedLabel: null,
+          groups: [],
+        },
+        entry.stats,
+      ]),
+      sessionSort
+    );
+
+    const playerNamesLine =
+      entries.length > 0
+        ? entries.map((e) => e.playerName).join(" · ")
+        : Object.values(share.playerNames).join(" · ");
+
+    const pseudoSession: Session = {
+      id: share.sessionId,
+      status:
+        share.status === "ended"
+          ? "ended"
+          : share.status === "paused"
+            ? "paused"
+            : "active",
+      playerIds: entries.map((e) => e.playerId),
+      nextPoolStart: 0,
+      pauseLog: share.sessionPauseLog ?? [],
+      startedAt: share.sessionStartedAt ?? share.startedAt,
+      endedAt: share.status === "ended" ? (share.endedAt ?? nowMs) : null,
+      ownerUid: share.ownerUid,
+      participantUids: [],
+      playerNames: share.playerNames,
+    };
+
+    const durationText = formatDuration(
+      computeSessionDurationMs(pseudoSession, nowMs)
+    );
+    const gamesPlayed = share.sessionGamesPlayed ?? 0;
+    const gameSummaries = share.sessionGameSummaries ?? [];
+
+    return {
+      rankings,
+      playerNamesLine,
+      durationText,
+      gamesPlayed,
+      gameSummaries,
+    };
+  }, [share, sessionSort, nowMs]);
+
   const ratioA = derived ? Math.max(0, Math.min(1, derived.scoreA / derived.goal)) : 0;
   const ratioB = derived ? Math.max(0, Math.min(1, derived.scoreB / derived.goal)) : 0;
   const remainingA = derived ? Math.max(0, derived.goal - derived.scoreA) : 0;
@@ -490,43 +578,61 @@ export function LiveViewerScreen({
 
           {/* Segmented View Tabs */}
           <div className="px-3 pt-3 sm:px-5 flex justify-center">
-            <div className="w-full max-w-[680px] rounded-xl bg-surface border border-line p-1 grid grid-cols-3 gap-1">
+            <div
+              className={`w-full max-w-[680px] rounded-xl bg-surface border border-line p-1 grid gap-1 ${
+                hasSessionTab ? "grid-cols-4" : "grid-cols-3"
+              }`}
+            >
               <button
                 type="button"
                 onClick={() => setViewTab("scoreboard")}
-                className={`min-h-10 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                className={`min-h-10 px-1.5 rounded-lg text-[11px] sm:text-sm font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition-colors cursor-pointer ${
                   viewTab === "scoreboard"
                     ? "bg-brand text-on-brand"
                     : "text-ink-muted hover:bg-surface2"
                 }`}
               >
-                <Radio className="w-4 h-4" />
-                <span>Scoreboard</span>
+                <Radio className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span className="truncate">Scoreboard</span>
               </button>
               <button
                 type="button"
                 onClick={() => setViewTab("chart")}
-                className={`min-h-10 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                className={`min-h-10 px-1.5 rounded-lg text-[11px] sm:text-sm font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition-colors cursor-pointer ${
                   viewTab === "chart"
                     ? "bg-brand text-on-brand"
                     : "text-ink-muted hover:bg-surface2"
                 }`}
               >
-                <LineChart className="w-4 h-4" />
-                <span>Chart</span>
+                <LineChart className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span className="truncate">Chart</span>
               </button>
               <button
                 type="button"
                 onClick={() => setViewTab("rounds")}
-                className={`min-h-10 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                className={`min-h-10 px-1.5 rounded-lg text-[11px] sm:text-sm font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition-colors cursor-pointer ${
                   viewTab === "rounds"
                     ? "bg-brand text-on-brand"
                     : "text-ink-muted hover:bg-surface2"
                 }`}
               >
-                <List className="w-4 h-4" />
-                <span>Rounds ({derived.rows.length})</span>
+                <List className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span className="truncate">Rounds ({derived.rows.length})</span>
               </button>
+              {hasSessionTab && (
+                <button
+                  type="button"
+                  onClick={() => setViewTab("session")}
+                  className={`min-h-10 px-1.5 rounded-lg text-[11px] sm:text-sm font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition-colors cursor-pointer ${
+                    viewTab === "session"
+                      ? "bg-brand text-on-brand"
+                      : "text-ink-muted hover:bg-surface2"
+                  }`}
+                >
+                  <BarChart3 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                  <span className="truncate">Session</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -1013,6 +1119,67 @@ export function LiveViewerScreen({
                           ))}
                         </tbody>
                       </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {viewTab === "session" && sessionStatsDerived && (
+              <div className="w-full max-w-[680px] space-y-4">
+                {sessionStatsDerived.playerNamesLine && (
+                  <p className="text-sm text-ink-muted">
+                    {sessionStatsDerived.playerNamesLine}
+                  </p>
+                )}
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <SummaryMetricCard
+                    label="Games played"
+                    value={String(sessionStatsDerived.gamesPlayed)}
+                  />
+                  <SummaryMetricCard
+                    label="Duration"
+                    value={sessionStatsDerived.durationText}
+                  />
+                </div>
+
+                {sessionStatsDerived.rankings.length === 0 ? (
+                  <EmptyStateCard
+                    icon={<BarChart3 className="w-10 h-10" />}
+                    title="Session statistics syncing"
+                    subtitle="Player statistics will appear here as soon as the host pushes the next update."
+                  />
+                ) : (
+                  <>
+                    <RankingLeaderboardCard
+                      title="Player statistics"
+                      rankings={sessionStatsDerived.rankings}
+                      selectedMetric={sessionSort}
+                      onSelectMetric={setSessionSort}
+                    />
+                    {sessionStatsDerived.gamesPlayed === 0 && (
+                      <p className="text-xs text-ink-faint text-center">
+                        Rankings update as each game in this session finishes.
+                      </p>
+                    )}
+                  </>
+                )}
+
+                {sessionStatsDerived.gameSummaries.length > 0 && (
+                  <div className="space-y-2">
+                    <h2 className="text-base font-bold text-ink">
+                      Game history
+                    </h2>
+                    <div className="w-full rounded-2xl bg-surface border border-line divide-y divide-line overflow-hidden">
+                      {sessionStatsDerived.gameSummaries.map((item) => (
+                        <div
+                          key={item.gameId}
+                          className="min-h-[48px] px-3.5 py-2.5 flex items-center text-sm text-ink font-medium"
+                        >
+                          {item.summaryText}
+                        </div>
+                      ))}
                     </div>
                   </div>
                 )}

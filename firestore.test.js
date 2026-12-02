@@ -527,6 +527,35 @@ test("LiveShares allow unauthenticated single-doc get by token while blocking li
     rounds: [],
     startedAtMs: Date.now() - 10000,
     expiresAtMs: Date.now() + 3600000,
+    sessionStartedAtMs: Date.now() - 60000,
+    sessionPauseLog: [],
+    sessionGamesPlayed: 0,
+    sessionPlayerStats: [
+      {
+        playerId: "p_alice",
+        playerName: "Alice",
+        sessionsAttended: 0,
+        gamesPlayed: 0,
+        gamesWon: 0,
+        gamesLost: 0,
+        winPct: 0,
+        totalPoints: 0,
+        avgPointsPerGame: 0,
+        tichuWon: 0,
+        tichuLost: 0,
+        grandTichuWon: 0,
+        grandTichuLost: 0,
+        doubleWins: 0,
+      },
+    ],
+    sessionGameSummaries: [
+      {
+        gameId: "g_live",
+        gameNumber: 1,
+        summaryText: "Game 1 · in progress",
+        isFinished: false,
+      },
+    ],
     createdAt: created,
     updatedAt: created,
   };
@@ -550,11 +579,12 @@ test("LiveShares allow unauthenticated single-doc get by token while blocking li
     strangerDb.collection("liveShares").doc(validToken).update({ teamAName: "Hijacked", updatedAt: pastDate(500) })
   );
 
-  // Host can list their own liveShares and push live round updates
+  // Host can list their own liveShares and push live round + session stats updates
   await assertSucceeds(hostDb.collection("liveShares").where("ownerUid", "==", HOST_UID).get());
   await assertSucceeds(
     hostDb.collection("liveShares").doc(validToken).update({
       rounds: [{ roundNumber: 1, scores: [75, 25], activeTeams: [0, 1], tichuMods: [0, 0], doubleWins: [false, false] }],
+      sessionGamesPlayed: 1,
       updatedAt: pastDate(500),
     })
   );

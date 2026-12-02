@@ -14,6 +14,7 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: "autoUpdate",
+      injectRegister: false,
       includeAssets: [
         "dragon-icon.svg",
         "apple-touch-icon.png",
@@ -50,10 +51,12 @@ export default defineConfig({
         globPatterns: ["**/*.{js,css,html,ico,png,svg,ttf,woff,woff2}"],
         globIgnores: ["assets/aistudio/**"],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+        skipWaiting: true,
+        clientsClaim: true,
+        cleanupOutdatedCaches: true,
       },
       devOptions: {
-        enabled: true,
-        type: "module",
+        enabled: false,
       },
     }),
   ],

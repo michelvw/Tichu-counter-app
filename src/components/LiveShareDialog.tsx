@@ -216,7 +216,8 @@ export function LiveShareDialog({
           <div className="space-y-4">
             <p className="text-sm text-ink-muted leading-relaxed">
               Anyone with this link can view the live scoreboard, round table,
-              and chart — no account required.{" "}
+              and chart{activeShare.sessionId ? ", plus session statistics" : ""} —
+              no account required.{" "}
               {activeShare.sessionId
                 ? "The same link stays live across every game in this session."
                 : "Scores update automatically after every round."}

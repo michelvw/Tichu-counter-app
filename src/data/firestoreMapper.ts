@@ -13,6 +13,8 @@ import {
   FinalScores,
   Game,
   LiveShare,
+  LiveShareGameSummary,
+  LiveSharePlayerStat,
   normalizePlayerGroups,
   parseGameMode,
   parseLiveShareStatus,
@@ -575,6 +577,47 @@ export function gameFromSnapshot(
 
 // ---- LiveShare ----
 
+export function liveSharePlayerStatsToMaps(
+  entries: LiveSharePlayerStat[]
+): Array<Record<string, unknown>> {
+  return entries.slice(0, 10).map((entry) => {
+    const out: Record<string, unknown> = {
+      playerId: entry.playerId.slice(0, 128),
+      playerName: (entry.playerName.trim() || "Player").slice(0, 60),
+      sessionsAttended: Math.max(0, Math.trunc(entry.stats.sessionsAttended)),
+      gamesPlayed: Math.max(0, Math.trunc(entry.stats.gamesPlayed)),
+      gamesWon: Math.max(0, Math.trunc(entry.stats.gamesWon)),
+      gamesLost: Math.max(0, Math.trunc(entry.stats.gamesLost)),
+      winPct: Number.isFinite(entry.stats.winPct) ? entry.stats.winPct : 0,
+      totalPoints: Math.trunc(entry.stats.totalPoints),
+      avgPointsPerGame: Math.trunc(entry.stats.avgPointsPerGame),
+      tichuWon: Math.max(0, Math.trunc(entry.stats.tichuWon)),
+      tichuLost: Math.max(0, Math.trunc(entry.stats.tichuLost)),
+      grandTichuWon: Math.max(0, Math.trunc(entry.stats.grandTichuWon)),
+      grandTichuLost: Math.max(0, Math.trunc(entry.stats.grandTichuLost)),
+      doubleWins: Math.max(0, Math.trunc(entry.stats.doubleWins)),
+    };
+    if (entry.stats.bestGameScore != null) {
+      out.bestGameScore = Math.trunc(entry.stats.bestGameScore);
+    }
+    return out;
+  });
+}
+
+export function liveShareGameSummariesToMaps(
+  summaries: LiveShareGameSummary[]
+): Array<Record<string, unknown>> {
+  return summaries.slice(0, 200).map((item) => ({
+    gameId: item.gameId.slice(0, 128),
+    gameNumber: Math.max(1, Math.trunc(item.gameNumber)),
+    summaryText: (item.summaryText.trim() || `Game ${item.gameNumber}`).slice(
+      0,
+      200
+    ),
+    isFinished: Boolean(item.isFinished),
+  }));
+}
+
 export function liveShareToCreateMap(
   share: LiveShare
 ): Record<string, unknown> {
@@ -638,6 +681,30 @@ export function liveShareToCreateMap(
   if (share.endedAt != null && share.endedAt >= 0) {
     map.endedAtMs = Math.trunc(share.endedAt);
   }
+  if (share.sessionId) {
+    if (share.sessionStartedAt != null && share.sessionStartedAt >= 0) {
+      map.sessionStartedAtMs = Math.trunc(share.sessionStartedAt);
+    }
+    if (Array.isArray(share.sessionPauseLog)) {
+      map.sessionPauseLog = pauseLogToMaps(share.sessionPauseLog);
+    }
+    if (share.sessionGamesPlayed != null && share.sessionGamesPlayed >= 0) {
+      map.sessionGamesPlayed = Math.min(
+        1000,
+        Math.max(0, Math.trunc(share.sessionGamesPlayed))
+      );
+    }
+    if (Array.isArray(share.sessionPlayerStats)) {
+      map.sessionPlayerStats = liveSharePlayerStatsToMaps(
+        share.sessionPlayerStats
+      );
+    }
+    if (Array.isArray(share.sessionGameSummaries)) {
+      map.sessionGameSummaries = liveShareGameSummariesToMaps(
+        share.sessionGameSummaries
+      );
+    }
+  }
   return map;
 }
 
@@ -698,6 +765,26 @@ export function liveShareToUpdateMap(
         ? Math.trunc(share.endedAt)
         : deleteField(),
     expiresAtMs: Math.max(1, Math.trunc(share.expiresAtMs)),
+    sessionStartedAtMs:
+      share.sessionId && share.sessionStartedAt != null && share.sessionStartedAt >= 0
+        ? Math.trunc(share.sessionStartedAt)
+        : deleteField(),
+    sessionPauseLog:
+      share.sessionId && Array.isArray(share.sessionPauseLog)
+        ? pauseLogToMaps(share.sessionPauseLog)
+        : deleteField(),
+    sessionGamesPlayed:
+      share.sessionId && share.sessionGamesPlayed != null && share.sessionGamesPlayed >= 0
+        ? Math.min(1000, Math.max(0, Math.trunc(share.sessionGamesPlayed)))
+        : deleteField(),
+    sessionPlayerStats:
+      share.sessionId && Array.isArray(share.sessionPlayerStats)
+        ? liveSharePlayerStatsToMaps(share.sessionPlayerStats)
+        : deleteField(),
+    sessionGameSummaries:
+      share.sessionId && Array.isArray(share.sessionGameSummaries)
+        ? liveShareGameSummariesToMaps(share.sessionGameSummaries)
+        : deleteField(),
     updatedAt: serverTimestamp(),
   };
   return patch;
@@ -760,6 +847,83 @@ export function liveShareFromSnapshot(
         .filter((x): x is RoundRecord => x !== null)
         .sort((a, b) => a.roundNumber - b.roundNumber)
     : [];
+
+  const sessionPauseLog: PauseInterval[] | undefined = Array.isArray(
+    data.sessionPauseLog
+  )
+    ? data.sessionPauseLog
+        .map((raw): PauseInterval | null => {
+          if (!raw || typeof raw !== "object") return null;
+          const m = raw as Record<string, unknown>;
+          if (typeof m.pausedAt !== "number") return null;
+          return {
+            pausedAt: m.pausedAt,
+            resumedAt: typeof m.resumedAt === "number" ? m.resumedAt : null,
+          };
+        })
+        .filter((x): x is PauseInterval => x !== null)
+    : undefined;
+
+  const sessionPlayerStats: LiveSharePlayerStat[] | undefined = Array.isArray(
+    data.sessionPlayerStats
+  )
+    ? data.sessionPlayerStats
+        .map((raw): LiveSharePlayerStat | null => {
+          if (!raw || typeof raw !== "object") return null;
+          const m = raw as Record<string, unknown>;
+          if (typeof m.playerId !== "string" || typeof m.playerName !== "string") {
+            return null;
+          }
+          return {
+            playerId: m.playerId,
+            playerName: m.playerName,
+            stats: {
+              sessionsAttended:
+                typeof m.sessionsAttended === "number" ? m.sessionsAttended : 0,
+              gamesPlayed:
+                typeof m.gamesPlayed === "number" ? m.gamesPlayed : 0,
+              gamesWon: typeof m.gamesWon === "number" ? m.gamesWon : 0,
+              gamesLost: typeof m.gamesLost === "number" ? m.gamesLost : 0,
+              winPct: typeof m.winPct === "number" ? m.winPct : 0,
+              totalPoints:
+                typeof m.totalPoints === "number" ? m.totalPoints : 0,
+              avgPointsPerGame:
+                typeof m.avgPointsPerGame === "number" ? m.avgPointsPerGame : 0,
+              bestGameScore:
+                typeof m.bestGameScore === "number" ? m.bestGameScore : null,
+              tichuWon: typeof m.tichuWon === "number" ? m.tichuWon : 0,
+              tichuLost: typeof m.tichuLost === "number" ? m.tichuLost : 0,
+              grandTichuWon:
+                typeof m.grandTichuWon === "number" ? m.grandTichuWon : 0,
+              grandTichuLost:
+                typeof m.grandTichuLost === "number" ? m.grandTichuLost : 0,
+              doubleWins: typeof m.doubleWins === "number" ? m.doubleWins : 0,
+            },
+          };
+        })
+        .filter((x): x is LiveSharePlayerStat => x !== null)
+    : undefined;
+
+  const sessionGameSummaries: LiveShareGameSummary[] | undefined = Array.isArray(
+    data.sessionGameSummaries
+  )
+    ? data.sessionGameSummaries
+        .map((raw, idx): LiveShareGameSummary | null => {
+          if (!raw || typeof raw !== "object") return null;
+          const m = raw as Record<string, unknown>;
+          if (typeof m.gameId !== "string" || typeof m.summaryText !== "string") {
+            return null;
+          }
+          return {
+            gameId: m.gameId,
+            gameNumber:
+              typeof m.gameNumber === "number" ? m.gameNumber : idx + 1,
+            summaryText: m.summaryText,
+            isFinished: Boolean(m.isFinished),
+          };
+        })
+        .filter((x): x is LiveShareGameSummary => x !== null)
+    : undefined;
 
   let updatedAtMs: number | null = null;
   if (data.updatedAt instanceof Timestamp) {
@@ -827,6 +991,17 @@ export function liveShareFromSnapshot(
     endedAt: typeof data.endedAtMs === "number" ? data.endedAtMs : null,
     expiresAtMs: typeof data.expiresAtMs === "number" ? data.expiresAtMs : 0,
     updatedAtMs,
+    sessionStartedAt:
+      typeof data.sessionStartedAtMs === "number"
+        ? data.sessionStartedAtMs
+        : null,
+    sessionPauseLog,
+    sessionGamesPlayed:
+      typeof data.sessionGamesPlayed === "number"
+        ? data.sessionGamesPlayed
+        : null,
+    sessionPlayerStats,
+    sessionGameSummaries,
   };
 }
 

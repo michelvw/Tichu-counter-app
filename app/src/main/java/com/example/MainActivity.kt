@@ -86,6 +86,7 @@ class MainActivity : Activity() {
                 allowContentAccess = true
                 useWideViewPort = true
                 loadWithOverviewMode = true
+                cacheMode = WebSettings.LOAD_NO_CACHE
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             }
 
@@ -323,7 +324,14 @@ class MainActivity : Activity() {
 
         val mimeType = mimeTypeFor(if (!target.contains('.')) "index.html" else target)
         val encoding = if (isTextMime(mimeType)) "UTF-8" else null
-        return WebResourceResponse(mimeType, encoding, stream)
+        return WebResourceResponse(
+            mimeType,
+            encoding,
+            200,
+            "OK",
+            mapOf("Cache-Control" to "no-store"),
+            stream
+        )
     }
 
     private fun mimeTypeFor(path: String): String {
