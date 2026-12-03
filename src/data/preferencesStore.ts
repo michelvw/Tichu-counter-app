@@ -1,14 +1,19 @@
 import {
   AppPreferences,
   DEFAULT_PREFERENCES,
+  MAX_PROFILE_BIO_LENGTH,
+  MAX_PROFILE_NAME_LENGTH,
+  normalizeProfileAvatar,
   parseRankingMetric,
   parseThemeMode,
   RankingMetricId,
   ThemeMode,
+  UserProfile,
 } from "../domain/models";
 
 const PREFS_KEY = "tichuCounterPrefs_v1";
 const GUEST_MODE_KEY = "tichuCounterGuestMode_v1";
+const GUEST_PROFILE_KEY = "tichuCounterGuestProfile_v1";
 
 type Listener = (prefs: AppPreferences) => void;
 const listeners = new Set<Listener>();
@@ -50,6 +55,29 @@ function writeRawPrefs(next: AppPreferences) {
   listeners.forEach((fn) => fn(next));
 }
 
+function readRawGuestProfile(): UserProfile {
+  try {
+    const raw = localStorage.getItem(GUEST_PROFILE_KEY);
+    if (!raw) {
+      return { displayName: "Guest", bio: "", avatarUrl: null };
+    }
+    const parsed = JSON.parse(raw) as Partial<UserProfile>;
+    return {
+      displayName:
+        typeof parsed.displayName === "string" && parsed.displayName.trim()
+          ? parsed.displayName.trim().slice(0, MAX_PROFILE_NAME_LENGTH)
+          : "Guest",
+      bio:
+        typeof parsed.bio === "string"
+          ? parsed.bio.trim().slice(0, MAX_PROFILE_BIO_LENGTH)
+          : "",
+      avatarUrl: normalizeProfileAvatar(parsed.avatarUrl),
+    };
+  } catch {
+    return { displayName: "Guest", bio: "", avatarUrl: null };
+  }
+}
+
 export const preferencesStore = {
   getSnapshot(): AppPreferences {
     return readRawPrefs();
@@ -71,6 +99,29 @@ export const preferencesStore = {
     } else {
       localStorage.removeItem(GUEST_MODE_KEY);
     }
+  },
+
+  getGuestProfile(): UserProfile {
+    return readRawGuestProfile();
+  },
+
+  hasCustomGuestProfile(): boolean {
+    return localStorage.getItem(GUEST_PROFILE_KEY) !== null;
+  },
+
+  setGuestProfile(profile: UserProfile) {
+    const clean: UserProfile = {
+      displayName:
+        profile.displayName.trim().slice(0, MAX_PROFILE_NAME_LENGTH) || "Guest",
+      bio: profile.bio.trim().slice(0, MAX_PROFILE_BIO_LENGTH),
+      avatarUrl: normalizeProfileAvatar(profile.avatarUrl),
+    };
+    localStorage.setItem(GUEST_PROFILE_KEY, JSON.stringify(clean));
+    listeners.forEach((fn) => fn(readRawPrefs()));
+  },
+
+  clearGuestProfile() {
+    localStorage.removeItem(GUEST_PROFILE_KEY);
   },
 
   setThemeMode(mode: ThemeMode) {

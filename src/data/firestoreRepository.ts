@@ -39,7 +39,10 @@ import {
   LiveShareGameSummary,
   LiveSharePlayerStat,
   MAX_GROUP_NAME_LENGTH,
+  MAX_PROFILE_BIO_LENGTH,
+  MAX_PROFILE_NAME_LENGTH,
   normalizePlayerGroups,
+  normalizeProfileAvatar,
   PauseInterval,
   PendingGuestData,
   Player,
@@ -51,6 +54,7 @@ import {
   ThemeMode,
   TichuCall,
   TICHU_CALL_META,
+  UserProfile,
 } from "../domain/models";
 import {
   applyRoundToThreeTeamTotals,
@@ -89,6 +93,7 @@ import {
   serverNowField,
   sessionFromSnapshot,
   sessionToCreateMap,
+  userProfileFromSnapshot,
   userSettingsToCreateMap,
 } from "./firestoreMapper";
 import { clearLocalGuestTables, readLocalGuestTables } from "./localRepository";
@@ -154,6 +159,7 @@ export class FirestoreTichuRepository implements TichuRepository {
   private cloudInitPromise: Promise<void> | null = null;
   private cloudInitialized = false;
 
+  private profile: UserProfile;
   private preferences: AppPreferences;
   private players: Player[] = [];
   private sessions: Session[] = [];
@@ -166,6 +172,13 @@ export class FirestoreTichuRepository implements TichuRepository {
     this.currentUserId = uid;
     this.currentUserDisplayName = displayName;
     this.currentUserEmail = email;
+    const fallbackDisplay =
+      displayName.trim() || email?.split("@")[0] || "Player";
+    this.profile = {
+      displayName: fallbackDisplay.slice(0, MAX_PROFILE_NAME_LENGTH),
+      bio: "",
+      avatarUrl: null,
+    };
     this.preferences = preferencesStore.getSnapshot();
     this.startListeners();
   }
@@ -209,8 +222,17 @@ export class FirestoreTichuRepository implements TichuRepository {
       onSnapshot(
         this.userSettingsRef,
         (snap) => {
+          const fallbackDisplay =
+            this.currentUserDisplayName.trim() ||
+            this.currentUserEmail?.split("@")[0] ||
+            "Player";
           if (!snap.exists()) {
             this.preferences = preferencesStore.getSnapshot();
+            this.profile = {
+              displayName: fallbackDisplay.slice(0, MAX_PROFILE_NAME_LENGTH),
+              bio: "",
+              avatarUrl: null,
+            };
           } else {
             const parsed = preferencesFromSnapshot(
               snap,
@@ -218,6 +240,7 @@ export class FirestoreTichuRepository implements TichuRepository {
             );
             preferencesStore.setThemeMode(parsed.themeMode);
             this.preferences = parsed;
+            this.profile = userProfileFromSnapshot(snap, fallbackDisplay);
           }
           this.emit();
         },
@@ -404,6 +427,7 @@ export class FirestoreTichuRepository implements TichuRepository {
     }
 
     return {
+      profile: this.profile,
       preferences: this.preferences,
       players: this.players,
       sessions: this.sessions,
@@ -884,7 +908,16 @@ export class FirestoreTichuRepository implements TichuRepository {
                 : null,
             }
           : localPrefs;
+        const hasGuestProfile = preferencesStore.hasCustomGuestProfile();
+        const guestProfile = hasGuestProfile
+          ? preferencesStore.getGuestProfile()
+          : undefined;
+        const guestDisplayName =
+          guestProfile && guestProfile.displayName !== "Guest"
+            ? guestProfile.displayName
+            : "";
         const display =
+          guestDisplayName ||
           this.currentUserDisplayName.trim() ||
           this.currentUserEmail?.split("@")[0] ||
           "Player";
@@ -894,9 +927,13 @@ export class FirestoreTichuRepository implements TichuRepository {
             uid,
             display,
             initPrefs,
-            hasLocalData ? null : migratedAt
+            hasLocalData ? null : migratedAt,
+            guestProfile
           )
         );
+        if (hasGuestProfile) {
+          preferencesStore.clearGuestProfile();
+        }
       }
 
       if (hasLocalData) {
@@ -1082,6 +1119,7 @@ export class FirestoreTichuRepository implements TichuRepository {
             ownerUid: uid,
             linkedUid: null,
             linkedLabel: null,
+            avatarUrl: null,
           };
           idMap[p.id] = newPid;
           newPlayers.push(created);
@@ -1319,6 +1357,7 @@ export class FirestoreTichuRepository implements TichuRepository {
       linkedUid: null,
       linkedLabel: null,
       groups: normalizePlayerGroups(groups),
+      avatarUrl: null,
     };
     const path = `players/${id}`;
     try {
@@ -1733,20 +1772,27 @@ export class FirestoreTichuRepository implements TichuRepository {
         );
       }
 
+      await this.initialize();
       const label = (
+        this.profile.displayName.trim() ||
         this.currentUserDisplayName.trim() ||
         this.currentUserEmail?.split("@")[0] ||
         "Linked player"
-      ).slice(0, 80);
+      ).slice(0, MAX_PROFILE_NAME_LENGTH);
+      const claimAvatar = normalizeProfileAvatar(this.profile.avatarUrl);
 
       const batch = writeBatch(db);
-      batch.update(doc(this.playersCol, invite.playerId), {
+      const claimUpdate: UpdateData<DocumentData> = {
         linkedUid: uid,
         linkedLabel: label,
         memberUids: Array.from(new Set([invite.ownerUid, uid])),
         lastClaimCode: code,
         updatedAt: serverNowField(),
-      });
+      };
+      if (claimAvatar) {
+        claimUpdate.avatarUrl = claimAvatar;
+      }
+      batch.update(doc(this.playersCol, invite.playerId), claimUpdate);
       batch.update(doc(this.invitesCol, code), {
         status: "claimed",
         claimedByUid: uid,
@@ -1817,18 +1863,25 @@ export class FirestoreTichuRepository implements TichuRepository {
         );
       }
 
+      await this.initialize();
       const label = (
+        this.profile.displayName.trim() ||
         this.currentUserDisplayName.trim() ||
         this.currentUserEmail?.split("@")[0] ||
         "You"
-      ).slice(0, 80);
-
-      await updateDoc(doc(this.playersCol, playerId), {
+      ).slice(0, MAX_PROFILE_NAME_LENGTH);
+      const selfAvatar = normalizeProfileAvatar(this.profile.avatarUrl);
+      const linkPatch: UpdateData<DocumentData> = {
         linkedUid: uid,
         linkedLabel: label,
         memberUids: [uid],
         updatedAt: serverNowField(),
-      });
+      };
+      if (selfAvatar) {
+        linkPatch.avatarUrl = selfAvatar;
+      }
+
+      await updateDoc(doc(this.playersCol, playerId), linkPatch);
     } catch (error) {
       if (isPermissionDeniedError(error)) {
         handleFirestoreError(error, OperationType.UPDATE, path);
@@ -1855,6 +1908,7 @@ export class FirestoreTichuRepository implements TichuRepository {
       await updateDoc(doc(this.playersCol, playerId), {
         linkedUid: deleteField(),
         linkedLabel: deleteField(),
+        avatarUrl: deleteField(),
         memberUids: [player.ownerUid],
         updatedAt: serverNowField(),
       });
@@ -2151,10 +2205,17 @@ export class FirestoreTichuRepository implements TichuRepository {
         targetPatch.linkedUid = uid;
         targetPatch.linkedLabel = (
           source.linkedLabel ||
+          this.profile.displayName.trim() ||
           this.currentUserDisplayName.trim() ||
           this.currentUserEmail?.split("@")[0] ||
           "You"
-        ).slice(0, 80);
+        ).slice(0, MAX_PROFILE_NAME_LENGTH);
+        const transferredAvatar = normalizeProfileAvatar(
+          source.avatarUrl ?? this.profile.avatarUrl
+        );
+        if (transferredAvatar) {
+          targetPatch.avatarUrl = transferredAvatar;
+        }
         targetPatch.memberUids = [uid];
         hasTargetPatch = true;
       }
@@ -3092,7 +3153,72 @@ export class FirestoreTichuRepository implements TichuRepository {
     }
   }
 
-  // ---- Preferences & Settings ----
+  // ---- Personal profile & settings ----
+
+  async updateUserProfile(input: {
+    displayName: string;
+    bio: string;
+    avatarUrl: string | null;
+  }): Promise<void> {
+    const uid = this.requireUserId();
+    await this.initialize();
+    const cleanName = input.displayName.trim();
+    if (!cleanName) {
+      throw new Error("Display name can't be empty.");
+    }
+    if (cleanName.length > MAX_PROFILE_NAME_LENGTH) {
+      throw new Error(
+        `Display name must be ${MAX_PROFILE_NAME_LENGTH} characters or less.`
+      );
+    }
+    const cleanBio = input.bio.trim().slice(0, MAX_PROFILE_BIO_LENGTH);
+    const cleanAvatar =
+      input.avatarUrl == null ? null : normalizeProfileAvatar(input.avatarUrl);
+    if (input.avatarUrl != null && !cleanAvatar) {
+      throw new Error("Selected profile picture format is invalid or too large.");
+    }
+
+    const path = `users/${uid}`;
+    try {
+      await updateDoc(this.userSettingsRef, {
+        displayName: cleanName,
+        profileBio: cleanBio ? cleanBio : deleteField(),
+        profileAvatar: cleanAvatar ? cleanAvatar : deleteField(),
+        updatedAt: serverNowField(),
+      });
+
+      this.profile = {
+        displayName: cleanName,
+        bio: cleanBio,
+        avatarUrl: cleanAvatar,
+      };
+      this.emit();
+
+      const playersSnap = await getDocs(
+        query(this.playersCol, where("memberUids", "array-contains", uid))
+      );
+      const linkedUpdates: Array<[DocumentReference, UpdateData<DocumentData>]> =
+        [];
+      playersSnap.docs.forEach((d) => {
+        const p = playerFromSnapshot(d);
+        if (!p || p.linkedUid !== uid) return;
+        linkedUpdates.push([
+          doc(this.playersCol, p.id),
+          {
+            linkedLabel: cleanName,
+            avatarUrl: cleanAvatar ? cleanAvatar : deleteField(),
+            updatedAt: serverNowField(),
+          },
+        ]);
+      });
+      await this.commitUpdateChunks(linkedUpdates);
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
 
   async setThemeMode(mode: ThemeMode): Promise<void> {
     preferencesStore.setThemeMode(mode);

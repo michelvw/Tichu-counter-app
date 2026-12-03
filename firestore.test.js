@@ -168,6 +168,42 @@ test("User settings enforce owner isolation, schema, and immutable fields", asyn
       updatedAt: pastDate(500),
     })
   );
+
+  // Valid profileBio and profileAvatar (preset and safe JPEG data URI) succeed
+  await assertSucceeds(
+    hostDb.collection("users").doc(HOST_UID).update({
+      displayName: "Alice the Dragon",
+      profileBio: "Always calls Grand Tichu on a wish.",
+      profileAvatar: "preset:dragon",
+      updatedAt: pastDate(400),
+    })
+  );
+  await assertSucceeds(
+    hostDb.collection("users").doc(HOST_UID).update({
+      profileAvatar: "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/",
+      updatedAt: pastDate(300),
+    })
+  );
+
+  // Unsafe SVG/javascript avatars and overly long bios are rejected
+  await assertFails(
+    hostDb.collection("users").doc(HOST_UID).update({
+      profileAvatar: "data:image/svg+xml;base64,PHN2Zy8+",
+      updatedAt: pastDate(200),
+    })
+  );
+  await assertFails(
+    hostDb.collection("users").doc(HOST_UID).update({
+      profileAvatar: "javascript:alert(1)",
+      updatedAt: pastDate(200),
+    })
+  );
+  await assertFails(
+    hostDb.collection("users").doc(HOST_UID).update({
+      profileBio: "x".repeat(141),
+      updatedAt: pastDate(200),
+    })
+  );
 });
 
 test("Players enforce memberUids query filter, owner updates, and guest/archive rules", async () => {
@@ -614,6 +650,78 @@ test("LiveShares allow unauthenticated single-doc get by token while blocking li
   );
   await assertFails(unauthDb.collection("liveShares").doc(expiredToken).get());
   await assertSucceeds(hostDb.collection("liveShares").doc(expiredToken).get());
+});
+
+test("Linked users can update their own linkedLabel and avatarUrl without modifying roster fields", async () => {
+  const hostDb = testEnv.authenticatedContext(HOST_UID).firestore();
+  const friendDb = testEnv.authenticatedContext(FRIEND_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+  const created = pastDate(30000);
+
+  await assertSucceeds(
+    hostDb.collection("players").doc("p_bob").set(makePlayer(HOST_UID, "Bob", created))
+  );
+  await assertSucceeds(
+    hostDb.collection("playerInvites").doc("AVATAR12").set({
+      ownerUid: HOST_UID,
+      playerId: "p_bob",
+      playerName: "Bob",
+      sessionIds: [],
+      gameIds: [],
+      status: "pending",
+      expiresAtMs: Date.now() + 3600000,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  const claimTime = pastDate(10000);
+  const claimBatch = friendDb.batch();
+  claimBatch.update(friendDb.collection("players").doc("p_bob"), {
+    linkedUid: FRIEND_UID,
+    linkedLabel: "Bob",
+    memberUids: [HOST_UID, FRIEND_UID],
+    lastClaimCode: "AVATAR12",
+    updatedAt: claimTime,
+  });
+  claimBatch.update(friendDb.collection("playerInvites").doc("AVATAR12"), {
+    status: "claimed",
+    claimedByUid: FRIEND_UID,
+    updatedAt: claimTime,
+  });
+  await assertSucceeds(claimBatch.commit());
+
+  // Friend updates linkedLabel and avatarUrl
+  await assertSucceeds(
+    friendDb.collection("players").doc("p_bob").update({
+      linkedLabel: "Phoenix Bob",
+      avatarUrl: "preset:phoenix",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Friend cannot mutate host-managed fields like name, active, groups, or ownerUid
+  await assertFails(
+    friendDb.collection("players").doc("p_bob").update({
+      name: "BobRenamed",
+      avatarUrl: "preset:dragon",
+      updatedAt: pastDate(400),
+    })
+  );
+  await assertFails(
+    friendDb.collection("players").doc("p_bob").update({
+      groups: ["Cheaters"],
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Stranger cannot update Bob's avatar
+  await assertFails(
+    strangerDb.collection("players").doc("p_bob").update({
+      avatarUrl: "preset:dog",
+      updatedAt: pastDate(300),
+    })
+  );
 });
 
 

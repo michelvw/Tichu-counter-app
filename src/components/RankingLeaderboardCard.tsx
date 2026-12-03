@@ -5,6 +5,7 @@ import {
   RankedPlayerEntry,
   RankingMetricId,
 } from "../domain/models";
+import { UserAvatar } from "./UserAvatar";
 
 interface RankingLeaderboardCardProps {
   title: string;
@@ -14,6 +15,7 @@ interface RankingLeaderboardCardProps {
   onPlayerClick?: (playerId: string) => void;
   emptyText?: string;
   badgeForPlayer?: (playerId: string) => string | null;
+  avatarForPlayer?: (playerId: string) => string | null | undefined;
 }
 
 export function RankingLeaderboardCard({
@@ -24,6 +26,7 @@ export function RankingLeaderboardCard({
   onPlayerClick,
   emptyText = "No players to rank yet.",
   badgeForPlayer,
+  avatarForPlayer,
 }: RankingLeaderboardCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -99,6 +102,7 @@ export function RankingLeaderboardCard({
           <div className="divide-y divide-line">
             {rankings.map((entry, idx) => {
               const badge = badgeForPlayer?.(entry.playerId);
+              const avatar = avatarForPlayer?.(entry.playerId);
               const content = (
                 <>
                   <span
@@ -110,6 +114,14 @@ export function RankingLeaderboardCard({
                   >
                     {idx + 1}
                   </span>
+
+                  {avatarForPlayer && (
+                    <UserAvatar
+                      name={entry.playerName}
+                      avatarUrl={avatar}
+                      size="xs"
+                    />
+                  )}
 
                   <div className="flex-1 min-w-0 flex items-center gap-2">
                     <span className="text-sm sm:text-base font-semibold text-ink truncate">

@@ -152,6 +152,44 @@ export function collectPlayerGroupNames(players: Player[]): string[] {
   );
 }
 
+export const MAX_PROFILE_NAME_LENGTH = 80;
+export const MAX_PROFILE_BIO_LENGTH = 140;
+export const MAX_AVATAR_URL_LENGTH = 65000;
+
+export type AvatarPresetId =
+  | "dragon"
+  | "phoenix"
+  | "mahjong"
+  | "dog"
+  | "seal"
+  | "bamboo";
+
+export const AVATAR_PRESET_IDS: AvatarPresetId[] = [
+  "dragon",
+  "phoenix",
+  "mahjong",
+  "dog",
+  "seal",
+  "bamboo",
+];
+
+const SAFE_AVATAR_PATTERN =
+  /^(data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+|preset:[a-z0-9_-]+)$/;
+
+export function normalizeProfileAvatar(val: unknown): string | null {
+  if (typeof val !== "string") return null;
+  const trimmed = val.trim();
+  if (!trimmed || trimmed.length > MAX_AVATAR_URL_LENGTH) return null;
+  if (!SAFE_AVATAR_PATTERN.test(trimmed)) return null;
+  return trimmed;
+}
+
+export interface UserProfile {
+  displayName: string;
+  bio: string;
+  avatarUrl: string | null;
+}
+
 export interface Player {
   id: string;
   name: string;
@@ -162,6 +200,7 @@ export interface Player {
   linkedUid: string | null;
   linkedLabel: string | null;
   groups: string[];
+  avatarUrl: string | null;
 }
 
 export interface PlayerInvite {

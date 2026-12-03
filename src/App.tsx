@@ -12,6 +12,7 @@ import { AuthScreen } from "./screens/AuthScreen";
 import { LiveViewerScreen } from "./screens/LiveViewerScreen";
 import { PlayerStatsScreen } from "./screens/PlayerStatsScreen";
 import { PlayersScreen } from "./screens/PlayersScreen";
+import { ProfileScreen } from "./screens/ProfileScreen";
 import { RoundScoresScreen } from "./screens/RoundScoresScreen";
 import { ScoreboardScreen } from "./screens/ScoreboardScreen";
 import { SessionDetailsScreen } from "./screens/SessionDetailsScreen";
@@ -89,6 +90,9 @@ function AppContent() {
       break;
     case "settings":
       screen = <SettingsScreen />;
+      break;
+    case "profile":
+      screen = <ProfileScreen />;
       break;
     case "sessionDetails":
       screen = <SessionDetailsScreen sessionId={route.sessionId} />;

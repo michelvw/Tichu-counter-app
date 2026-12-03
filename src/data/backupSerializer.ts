@@ -3,6 +3,7 @@ import {
   FinalScores,
   Game,
   normalizePlayerGroups,
+  normalizeProfileAvatar,
   parseGameMode,
   parseRankingMetric,
   parseSessionStatus,
@@ -39,6 +40,7 @@ interface TichuBackupJson {
     createdAt: number;
     statsResetAt?: number | null;
     groups?: string[];
+    avatarUrl?: string | null;
   }>;
   sessions: Array<{
     id: string;
@@ -102,6 +104,7 @@ export function encodeBackup(
     },
     players: players.map((p) => {
       const cleanGroups = normalizePlayerGroups(p.groups);
+      const cleanAvatar = normalizeProfileAvatar(p.avatarUrl);
       return {
         id: p.id,
         name: p.name,
@@ -109,6 +112,7 @@ export function encodeBackup(
         createdAt: p.createdAt,
         statsResetAt: p.statsResetAt,
         ...(cleanGroups.length > 0 ? { groups: cleanGroups } : {}),
+        ...(cleanAvatar ? { avatarUrl: cleanAvatar } : {}),
       };
     }),
     sessions: sessions.map((s) => ({
@@ -195,6 +199,7 @@ export function decodeBackup(json: string): DecodedBackup {
       linkedUid: null,
       linkedLabel: null,
       groups: normalizePlayerGroups(p.groups),
+      avatarUrl: normalizeProfileAvatar(p.avatarUrl),
     })),
     sessions: rawSessions.map((s) => ({
       id: s.id,

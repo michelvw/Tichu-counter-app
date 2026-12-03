@@ -29,9 +29,18 @@ service cloud.firestore {
       return ts is timestamp && ts <= request.time;
     }
 
+    function isValidAvatarUrl(val) {
+      return val is string &&
+        val.size() >= 1 &&
+        val.size() <= 65000 &&
+        val.matches('^(data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+|preset:[a-z0-9_\\-]+)$');
+    }
+
     function isValidUserSettings(data, userId) {
       return data.uid == userId &&
         data.displayName is string && data.displayName.size() <= 80 &&
+        (!('profileBio' in data) || (data.profileBio is string && data.profileBio.size() <= 140)) &&
+        (!('profileAvatar' in data) || isValidAvatarUrl(data.profileAvatar)) &&
         data.themeMode in ['system', 'light', 'dark'] &&
         data.winThreshold is int && data.winThreshold >= 1 && data.winThreshold <= 100000 &&
         data.chipsVisible is bool &&
@@ -60,6 +69,7 @@ service cloud.firestore {
         (!('statsResetAt' in data) || (data.statsResetAt is int && data.statsResetAt >= 0)) &&
         (!('lastClaimCode' in data) || (data.lastClaimCode is string && isValidId(data.lastClaimCode))) &&
         (!('groups' in data) || (data.groups is list && data.groups.size() <= 10 && (data.groups.size() == 0 || (data.groups[0] is string && data.groups[0].size() >= 1 && data.groups[0].size() <= 40)))) &&
+        (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -209,7 +219,8 @@ service cloud.firestore {
           'quickTeamAName', 'quickTeamBName', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'uid', 'displayName', 'themeMode', 'winThreshold', 'chipsVisible',
+          'uid', 'displayName', 'profileBio', 'profileAvatar',
+          'themeMode', 'winThreshold', 'chipsVisible',
           'modeHintDismissed', 'playersRankingSort', 'sessionRankingSort',
           'quickTeamAName', 'quickTeamBName', 'currentSessionGameId',
           'quickGameId', 'localMigratedAt', 'createdAt', 'updatedAt'
@@ -223,7 +234,8 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         isValidUserSettings(incoming(), userId) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName', 'themeMode', 'winThreshold', 'chipsVisible',
+          'displayName', 'profileBio', 'profileAvatar',
+          'themeMode', 'winThreshold', 'chipsVisible',
           'modeHintDismissed', 'playersRankingSort', 'sessionRankingSort',
           'quickTeamAName', 'quickTeamBName', 'currentSessionGameId',
           'quickGameId', 'localMigratedAt', 'updatedAt'
@@ -243,7 +255,7 @@ service cloud.firestore {
         incoming().keys().hasOnly([
           'ownerUid', 'memberUids', 'name', 'active', 'createdAtMs',
           'linkedUid', 'linkedLabel', 'statsResetAt', 'lastClaimCode',
-          'groups', 'createdAt', 'updatedAt'
+          'groups', 'avatarUrl', 'createdAt', 'updatedAt'
         ]) &&
         (!('linkedUid' in incoming()) || incoming().linkedUid == request.auth.uid) &&
         isValidPlayer(incoming());
@@ -254,12 +266,12 @@ service cloud.firestore {
         incoming().ownerUid == existing().ownerUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().createdAtMs == existing().createdAtMs && (
-          // Action 1: Owner updates roster info, groups, archive status, stats reset, or unlinks/self-links
+          // Action 1: Owner updates roster info, groups, archive status, stats reset, avatar, or unlinks/self-links
           (
             existing().ownerUid == request.auth.uid &&
             (!('linkedUid' in incoming()) || incoming().linkedUid == existing().get('linkedUid', null) || incoming().linkedUid == request.auth.uid) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'active', 'groups', 'statsResetAt', 'linkedUid', 'linkedLabel', 'memberUids', 'updatedAt'
+              'name', 'active', 'groups', 'avatarUrl', 'statsResetAt', 'linkedUid', 'linkedLabel', 'memberUids', 'updatedAt'
             ])
           ) ||
           // Action 2: Linked user unlinks themselves
@@ -268,10 +280,11 @@ service cloud.firestore {
             existing().linkedUid == request.auth.uid &&
             !('linkedUid' in incoming()) &&
             !('linkedLabel' in incoming()) &&
+            !('avatarUrl' in incoming()) &&
             incoming().memberUids.size() == 1 &&
             incoming().ownerUid in incoming().memberUids &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'linkedUid', 'linkedLabel', 'memberUids', 'updatedAt'
+              'linkedUid', 'linkedLabel', 'avatarUrl', 'memberUids', 'updatedAt'
             ])
           ) ||
           // Action 3: Authenticated user claims an unlinked guest player via valid invite
@@ -282,10 +295,21 @@ service cloud.firestore {
             incoming().ownerUid in incoming().memberUids &&
             request.auth.uid in incoming().memberUids &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'linkedUid', 'linkedLabel', 'memberUids', 'lastClaimCode', 'updatedAt'
+              'linkedUid', 'linkedLabel', 'avatarUrl', 'memberUids', 'lastClaimCode', 'updatedAt'
             ]) &&
             ('lastClaimCode' in incoming()) &&
             isValidClaimInviteForPlayer(incoming().lastClaimCode, playerId, existing().ownerUid, request.auth.uid)
+          ) ||
+          // Action 4: Linked user updates their own linked display label or avatar
+          (
+            ('linkedUid' in existing()) &&
+            existing().linkedUid == request.auth.uid &&
+            ('linkedUid' in incoming()) &&
+            incoming().linkedUid == existing().linkedUid &&
+            incoming().memberUids == existing().memberUids &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'linkedLabel', 'avatarUrl', 'updatedAt'
+            ])
           )
         );
 

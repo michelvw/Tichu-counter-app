@@ -6,7 +6,15 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "description": "Firebase Auth UID of the user." },
-        "displayName": { "type": "string", "description": "Display name shown in account settings." },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Display name shown in profile and account settings." },
+        "profileBio": { "type": "string", "maxLength": 140, "description": "Optional short player bio or tabletop motto." },
+        "profileAvatar": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65000,
+          "pattern": "^(data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+|preset:[a-z0-9_-]+)$",
+          "description": "Optional profile picture data URI or built-in avatar preset key."
+        },
         "themeMode": { "type": "string", "enum": ["system", "light", "dark"] },
         "winThreshold": { "type": "integer", "description": "Default target points to win a game." },
         "chipsVisible": { "type": "boolean" },
@@ -51,6 +59,13 @@
         "statsResetAt": { "type": "integer" },
         "lastClaimCode": { "type": "string" },
         "groups": { "type": "array", "description": "Optional list of playgroup names this player belongs to (max 10 items, each 1-40 chars)." },
+        "avatarUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65000,
+          "pattern": "^(data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+|preset:[a-z0-9_-]+)$",
+          "description": "Optional profile picture mirrored from a linked user profile."
+        },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
       },

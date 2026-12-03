@@ -17,7 +17,10 @@ import {
   Lineup,
   LiveShare,
   MAX_GROUP_NAME_LENGTH,
+  MAX_PROFILE_BIO_LENGTH,
+  MAX_PROFILE_NAME_LENGTH,
   normalizePlayerGroups,
+  normalizeProfileAvatar,
   Player,
   PlayerInvite,
   RankingMetricId,
@@ -69,6 +72,7 @@ export function readLocalGuestTables(): {
     players: readJsonArray<Player>(PLAYERS_KEY).map((p) => ({
       ...p,
       groups: normalizePlayerGroups(p.groups),
+      avatarUrl: normalizeProfileAvatar(p.avatarUrl),
     })),
     sessions: readJsonArray<Session>(SESSIONS_KEY),
     games: readJsonArray<Game>(GAMES_KEY),
@@ -104,6 +108,7 @@ export class LocalTichuRepository implements TichuRepository {
       .map((p) => ({
         ...p,
         groups: normalizePlayerGroups(p.groups),
+        avatarUrl: normalizeProfileAvatar(p.avatarUrl),
       }))
       .sort((a, b) => {
         if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
@@ -170,6 +175,7 @@ export class LocalTichuRepository implements TichuRepository {
     }
 
     return {
+      profile: preferencesStore.getGuestProfile(),
       preferences,
       players,
       sessions,
@@ -235,6 +241,7 @@ export class LocalTichuRepository implements TichuRepository {
       linkedUid: null,
       linkedLabel: null,
       groups: normalizePlayerGroups(groups),
+      avatarUrl: null,
     };
     const players = this.getPlayers();
     players.push(player);
@@ -1013,7 +1020,34 @@ export class LocalTichuRepository implements TichuRepository {
     return updated;
   }
 
-  // ---- Preferences & Settings ----
+  // ---- Personal profile & settings ----
+
+  async updateUserProfile(input: {
+    displayName: string;
+    bio: string;
+    avatarUrl: string | null;
+  }): Promise<void> {
+    const cleanName = input.displayName.trim();
+    if (!cleanName) {
+      throw new Error("Display name can't be empty.");
+    }
+    if (cleanName.length > MAX_PROFILE_NAME_LENGTH) {
+      throw new Error(
+        `Display name must be ${MAX_PROFILE_NAME_LENGTH} characters or less.`
+      );
+    }
+    const cleanBio = input.bio.trim().slice(0, MAX_PROFILE_BIO_LENGTH);
+    const cleanAvatar =
+      input.avatarUrl == null ? null : normalizeProfileAvatar(input.avatarUrl);
+    if (input.avatarUrl != null && !cleanAvatar) {
+      throw new Error("Selected profile picture format is invalid or too large.");
+    }
+    preferencesStore.setGuestProfile({
+      displayName: cleanName,
+      bio: cleanBio,
+      avatarUrl: cleanAvatar,
+    });
+  }
 
   async setThemeMode(mode: ThemeMode): Promise<void> {
     preferencesStore.setThemeMode(mode);

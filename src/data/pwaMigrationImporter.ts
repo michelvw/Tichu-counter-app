@@ -203,6 +203,7 @@ export function decodePwaRootMap(
         linkedUid: null,
         linkedLabel: null,
         groups: [],
+        avatarUrl: null,
       };
     })
     .filter((p): p is Player => p !== null);

@@ -12,10 +12,12 @@ import {
   ScoreboardDraft,
   Session,
   ThemeMode,
+  UserProfile,
 } from "../domain/models";
 import { DecodedBackup } from "./pwaMigrationImporter";
 
 export interface TichuRepoSnapshot {
+  profile: UserProfile;
   preferences: AppPreferences;
   players: Player[];
   sessions: Session[];
@@ -99,7 +101,12 @@ export interface TichuRepository {
     nextDealerPlayerId: string | null
   ): Promise<Game>;
 
-  // Preferences & settings
+  // Personal profile & settings
+  updateUserProfile(input: {
+    displayName: string;
+    bio: string;
+    avatarUrl: string | null;
+  }): Promise<void>;
   setThemeMode(mode: ThemeMode): Promise<void>;
   setChipsVisible(visible: boolean): Promise<void>;
   dismissModeHint(): Promise<void>;

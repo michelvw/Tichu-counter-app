@@ -408,6 +408,7 @@ export function LiveViewerScreen({
           linkedUid: null,
           linkedLabel: null,
           groups: [],
+          avatarUrl: null,
         },
         entry.stats,
       ]),

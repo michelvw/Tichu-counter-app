@@ -1,6 +1,7 @@
 import React from "react";
 import { ArrowLeft, Calculator, CalendarRange, Users } from "lucide-react";
 import { MainTab, useAppContext } from "../context/AppContext";
+import { UserAvatar } from "./UserAvatar";
 
 interface TopBarActionProps {
   icon: React.ReactNode;
@@ -95,7 +96,8 @@ export function AppShell({
   showBottomNav?: boolean;
   children: React.ReactNode;
 }) {
-  const { tab, setTab, toast, clearToast } = useAppContext();
+  const { tab, setTab, route, navigate, snapshot, toast, clearToast } =
+    useAppContext();
 
   return (
     <div className="min-h-dvh bg-bg text-ink flex flex-col md:flex-row">
@@ -133,6 +135,28 @@ export function AppShell({
               );
             })}
           </nav>
+          <div className="p-2 border-t border-white/10">
+            <button
+              type="button"
+              onClick={() => navigate({ name: "profile" })}
+              title={snapshot.profile.displayName}
+              className={`w-full py-2.5 px-1.5 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+                route.name === "profile"
+                  ? "bg-white/18 text-white font-bold"
+                  : "text-white/80 hover:bg-white/10 hover:text-white"
+              }`}
+            >
+              <UserAvatar
+                name={snapshot.profile.displayName}
+                avatarUrl={snapshot.profile.avatarUrl}
+                size="sm"
+                className="ring-1 ring-white/30"
+              />
+              <span className="text-[10.5px] leading-tight truncate max-w-full">
+                Profile
+              </span>
+            </button>
+          </div>
         </aside>
       )}
 

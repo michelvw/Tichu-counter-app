@@ -15,7 +15,10 @@ import {
   LiveShare,
   LiveShareGameSummary,
   LiveSharePlayerStat,
+  MAX_PROFILE_BIO_LENGTH,
+  MAX_PROFILE_NAME_LENGTH,
   normalizePlayerGroups,
+  normalizeProfileAvatar,
   parseGameMode,
   parseLiveShareStatus,
   parseRankingMetric,
@@ -26,6 +29,7 @@ import {
   PlayerInvite,
   RoundRecord,
   Session,
+  UserProfile,
 } from "../domain/models";
 
 const VALID_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
@@ -103,11 +107,16 @@ export function userSettingsToCreateMap(
   uid: string,
   displayName: string,
   prefs: AppPreferences,
-  localMigratedAt: number | null = null
+  localMigratedAt: number | null = null,
+  profile?: { bio?: string; avatarUrl?: string | null }
 ): Record<string, unknown> {
+  const cleanName = (displayName.trim() || "Player").slice(
+    0,
+    MAX_PROFILE_NAME_LENGTH
+  );
   const map: Record<string, unknown> = {
     uid,
-    displayName: displayName.trim().slice(0, 80),
+    displayName: cleanName,
     themeMode: prefs.themeMode,
     winThreshold: Math.min(100000, Math.max(1, Math.trunc(prefs.winThreshold))),
     chipsVisible: prefs.chipsVisible,
@@ -119,6 +128,14 @@ export function userSettingsToCreateMap(
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  const cleanBio = profile?.bio?.trim().slice(0, MAX_PROFILE_BIO_LENGTH) ?? "";
+  if (cleanBio) {
+    map.profileBio = cleanBio;
+  }
+  const cleanAvatar = normalizeProfileAvatar(profile?.avatarUrl);
+  if (cleanAvatar) {
+    map.profileAvatar = cleanAvatar;
+  }
   if (prefs.currentSessionGameId && isValidDocId(prefs.currentSessionGameId)) {
     map.currentSessionGameId = prefs.currentSessionGameId;
   }
@@ -129,6 +146,33 @@ export function userSettingsToCreateMap(
     map.localMigratedAt = localMigratedAt;
   }
   return map;
+}
+
+export function userProfileFromSnapshot(
+  snap: DocumentSnapshot<DocumentData>,
+  fallbackDisplayName: string = "Player"
+): UserProfile {
+  const fallbackName =
+    fallbackDisplayName.trim().slice(0, MAX_PROFILE_NAME_LENGTH) || "Player";
+  const data = snap.data({ serverTimestamps: "estimate" });
+  if (!data) {
+    return {
+      displayName: fallbackName,
+      bio: "",
+      avatarUrl: null,
+    };
+  }
+  return {
+    displayName:
+      typeof data.displayName === "string" && data.displayName.trim()
+        ? data.displayName.trim().slice(0, MAX_PROFILE_NAME_LENGTH)
+        : fallbackName,
+    bio:
+      typeof data.profileBio === "string"
+        ? data.profileBio.trim().slice(0, MAX_PROFILE_BIO_LENGTH)
+        : "",
+    avatarUrl: normalizeProfileAvatar(data.profileAvatar),
+  };
 }
 
 export function preferencesFromSnapshot(
@@ -217,6 +261,10 @@ export function playerToCreateMap(
   if (cleanGroups.length > 0) {
     map.groups = cleanGroups;
   }
+  const cleanAvatar = normalizeProfileAvatar(player.avatarUrl);
+  if (cleanAvatar) {
+    map.avatarUrl = cleanAvatar;
+  }
   return map;
 }
 
@@ -243,6 +291,7 @@ export function playerFromSnapshot(
         ? data.linkedLabel
         : null,
     groups: normalizePlayerGroups(asStringList(data.groups)),
+    avatarUrl: normalizeProfileAvatar(data.avatarUrl),
   };
 }
 

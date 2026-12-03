@@ -4,14 +4,14 @@ import {
   Download,
   LogIn,
   LogOut,
+  Pencil,
   Upload,
-  User,
-  UserCircle,
 } from "lucide-react";
 import { ConfirmActionDialog } from "../components/ConfirmActionDialog";
 import { TichuTopBar } from "../components/LayoutShell";
 import { PWAInstallButton } from "../components/PWAComponents";
 import { PwaMigrationDialog } from "../components/PwaMigrationDialog";
+import { UserAvatar } from "../components/UserAvatar";
 import { useAppContext } from "../context/AppContext";
 import { decodeWithPreview } from "../data/backupSerializer";
 import { BackupImportPreview } from "../data/pwaMigrationImporter";
@@ -25,6 +25,7 @@ export function SettingsScreen() {
     snapshot,
     isGuestMode,
     goBack,
+    navigate,
     signInWithGoogle,
     signOut,
   } = useAppContext();
@@ -96,11 +97,13 @@ export function SettingsScreen() {
         isHostSessionGame
     );
 
-  const userDisplayName = isGuestMode
-    ? "Guest mode"
-    : repository.currentUserDisplayName.trim() ||
-      repository.currentUserEmail?.split("@")[0] ||
-      "Signed-in Player";
+  const profileName =
+    snapshot.profile.displayName.trim() ||
+    (isGuestMode
+      ? "Guest"
+      : repository.currentUserDisplayName.trim() ||
+        repository.currentUserEmail?.split("@")[0] ||
+        "Signed-in Player");
 
   const saveThreshold = async (newThreshold: number) => {
     if (!Number.isFinite(newThreshold) || newThreshold <= 0) {
@@ -292,22 +295,48 @@ export function SettingsScreen() {
 
       <main className="flex-1 p-4 sm:p-6 flex justify-center">
         <div className="w-full max-w-[620px] space-y-4">
-          {/* Account section */}
-          <section className="rounded-2xl bg-surface border border-line p-4 space-y-2.5">
-            <h2 className="text-base font-bold text-ink">Account</h2>
+          {/* Account & Personal Profile section */}
+          <section className="rounded-2xl bg-surface border border-line p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-ink">
+                Profile &amp; account
+              </h2>
+            </div>
+
+            <div className="flex items-center gap-3.5">
+              <UserAvatar
+                name={profileName}
+                avatarUrl={snapshot.profile.avatarUrl}
+                size="lg"
+              />
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="text-sm sm:text-base font-bold text-ink truncate">
+                  {profileName}
+                </div>
+                {snapshot.profile.bio && (
+                  <p className="text-xs text-ink-muted line-clamp-2">
+                    {snapshot.profile.bio}
+                  </p>
+                )}
+                <div className="text-xs text-ink-faint truncate">
+                  {isGuestMode
+                    ? "Guest mode · Saved on this device"
+                    : repository.currentUserEmail || "Cloud sync active"}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => navigate({ name: "profile" })}
+              className="w-full min-h-11 px-4 rounded-xl border border-line-strong text-brand font-semibold text-sm flex items-center justify-center gap-2 hover:bg-surface2 cursor-pointer transition-colors"
+            >
+              <Pencil className="w-4 h-4" />
+              <span>Edit profile &amp; picture</span>
+            </button>
+
             {isGuestMode ? (
               <>
-                <div className="flex items-center gap-3">
-                  <User className="w-6 h-6 text-brand shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-sm sm:text-base font-semibold text-ink">
-                      Guest mode
-                    </div>
-                    <div className="text-xs text-ink-muted">
-                      Saved on this device only
-                    </div>
-                  </div>
-                </div>
                 <p className="text-xs text-ink-muted leading-relaxed">
                   Sign in with Google anytime to back up your games, sync across
                   devices, link players, and view shared live sessions.
@@ -333,19 +362,6 @@ export function SettingsScreen() {
               </>
             ) : (
               <>
-                <div className="flex items-center gap-3">
-                  <UserCircle className="w-6 h-6 text-brand shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-sm sm:text-base font-semibold text-ink truncate">
-                      {userDisplayName}
-                    </div>
-                    {repository.currentUserEmail && (
-                      <div className="text-xs text-ink-muted truncate">
-                        {repository.currentUserEmail}
-                      </div>
-                    )}
-                  </div>
-                </div>
                 <p className="text-xs text-ink-muted">
                   Cloud sync active — sessions, stats, and player links stay
                   backed up.

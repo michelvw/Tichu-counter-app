@@ -12,6 +12,7 @@ import { ConfirmActionDialog } from "../components/ConfirmActionDialog";
 import { TichuTopBar, TopBarLabeledAction } from "../components/LayoutShell";
 import { ManageGroupsDialog } from "../components/ManageGroupsDialog";
 import { RankingLeaderboardCard } from "../components/RankingLeaderboardCard";
+import { UserAvatar } from "../components/UserAvatar";
 import { useAppContext } from "../context/AppContext";
 import {
   collectPlayerGroupNames,
@@ -463,6 +464,18 @@ export function PlayersScreen() {
         trailingActions={
           <>
             <TopBarLabeledAction
+              icon={
+                <UserAvatar
+                  name={snapshot.profile.displayName}
+                  avatarUrl={snapshot.profile.avatarUrl}
+                  size="xs"
+                  className="ring-1 ring-white/40"
+                />
+              }
+              label="Profile"
+              onClick={() => navigate({ name: "profile" })}
+            />
+            <TopBarLabeledAction
               icon={<FolderKanban className="w-5 h-5" />}
               label="Groups"
               onClick={() => setShowGroupsDialog(true)}
@@ -625,6 +638,7 @@ export function PlayersScreen() {
                 ? "No players to rank yet. Add players above to get started."
                 : "No players to rank yet. Add players above or claim a guest profile with an invite code."
             }
+            avatarForPlayer={(playerId) => playersById[playerId]?.avatarUrl}
             badgeForPlayer={
               isGuestMode
                 ? undefined

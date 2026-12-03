@@ -25,14 +25,17 @@ export function SessionDetailsScreen({ sessionId }: { sessionId?: string }) {
     return () => window.clearInterval(id);
   }, []);
 
+  const playersById = useMemo(() => {
+    const map: Record<string, Player> = {};
+    for (const p of snapshot.players) map[p.id] = p;
+    return map;
+  }, [snapshot.players]);
+
   const detail = useMemo(() => {
     const targetSession = sessionId
       ? snapshot.sessions.find((s) => s.id === sessionId) ?? null
       : snapshot.activeOrPausedSession;
     if (!targetSession) return null;
-
-    const playersById: Record<string, Player> = {};
-    for (const p of snapshot.players) playersById[p.id] = p;
 
     return buildSessionDetail(
       targetSession,
@@ -42,7 +45,16 @@ export function SessionDetailsScreen({ sessionId }: { sessionId?: string }) {
       repository.currentUserId,
       nowMs
     );
-  }, [sessionId, snapshot, repository.currentUserId, nowMs]);
+  }, [
+    sessionId,
+    snapshot.sessions,
+    snapshot.activeOrPausedSession,
+    snapshot.games,
+    snapshot.preferences.sessionRankingSort,
+    playersById,
+    repository.currentUserId,
+    nowMs,
+  ]);
 
   return (
     <div className="flex-1 flex flex-col">
@@ -101,6 +113,7 @@ export function SessionDetailsScreen({ sessionId }: { sessionId?: string }) {
                 onSelectMetric={(metric) =>
                   void repository.setSessionRankingSort(metric)
                 }
+                avatarForPlayer={(pid) => playersById[pid]?.avatarUrl}
                 onPlayerClick={(playerId) =>
                   navigate({ name: "playerStats", playerId })
                 }

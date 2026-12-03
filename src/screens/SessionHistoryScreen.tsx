@@ -355,6 +355,7 @@ export function SessionHistoryScreen() {
                         onSelectMetric={(metric) =>
                           void repository.setSessionRankingSort(metric)
                         }
+                        avatarForPlayer={(pid) => playersById[pid]?.avatarUrl}
                         onPlayerClick={(playerId) =>
                           navigate({ name: "playerStats", playerId })
                         }

@@ -33,6 +33,7 @@ export type AppRoute =
   | { name: "tabs" }
   | { name: "roundScores"; gameId?: string }
   | { name: "settings" }
+  | { name: "profile" }
   | { name: "sessionDetails"; sessionId?: string }
   | { name: "sessionHistory" }
   | { name: "playerStats"; playerId: string };

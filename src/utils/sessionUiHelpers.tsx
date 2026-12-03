@@ -143,6 +143,7 @@ export function buildSessionDetail(
         linkedUid: null,
         linkedLabel: null,
         groups: [],
+        avatarUrl: null,
       };
       return [p, computePlayerSessionStats(playersById[pid], pid, sGames)];
     }),

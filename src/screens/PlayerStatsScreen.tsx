@@ -15,6 +15,7 @@ import {
 import { ConfirmActionDialog } from "../components/ConfirmActionDialog";
 import { EmptyStateCard } from "../components/EmptyStateCard";
 import { TichuTopBar } from "../components/LayoutShell";
+import { UserAvatar } from "../components/UserAvatar";
 import { useAppContext } from "../context/AppContext";
 import {
   collectPlayerGroupNames,
@@ -38,8 +39,15 @@ function StatDetailRow({ label, value }: { label: string; value: string }) {
 }
 
 export function PlayerStatsScreen({ playerId }: { playerId: string }) {
-  const { repository, snapshot, isGuestMode, goBack, signInWithGoogle, showToast } =
-    useAppContext();
+  const {
+    repository,
+    snapshot,
+    isGuestMode,
+    goBack,
+    navigate,
+    signInWithGoogle,
+    showToast,
+  } = useAppContext();
 
   const [showRenameDialog, setShowRenameDialog] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
@@ -657,10 +665,12 @@ export function PlayerStatsScreen({ playerId }: { playerId: string }) {
           ) : (
             <>
               {/* Identity header */}
-              <div className="flex items-center gap-3">
-                <div className="w-[52px] h-[52px] rounded-full bg-brand text-on-brand flex items-center justify-center text-2xl font-extrabold shrink-0">
-                  {player.name.trim()[0]?.toUpperCase() ?? "?"}
-                </div>
+              <div className="flex items-center gap-3.5">
+                <UserAvatar
+                  name={player.name}
+                  avatarUrl={player.avatarUrl}
+                  size="lg"
+                />
                 <div className="flex-1 min-w-0">
                   <h2 className="text-2xl font-bold text-ink truncate">
                     {player.name}
@@ -672,6 +682,13 @@ export function PlayerStatsScreen({ playerId }: { playerId: string }) {
                   >
                     {statusSubtitle}
                   </p>
+                  {!isGuestMode &&
+                    player.linkedUid === uid &&
+                    snapshot.profile.bio && (
+                      <p className="text-xs text-ink-muted line-clamp-2 mt-0.5">
+                        {snapshot.profile.bio}
+                      </p>
+                    )}
                 </div>
                 {isHost && (
                   <button
@@ -819,19 +836,31 @@ export function PlayerStatsScreen({ playerId }: { playerId: string }) {
                   )}
                 </>
               ) : player.linkedUid != null ? (
-                <button
-                  type="button"
-                  disabled={isInviteBusy}
-                  onClick={() => setShowUnlinkDialog(true)}
-                  className="w-full min-h-12 px-4 rounded-xl border border-line-strong text-ink font-semibold text-sm flex items-center justify-center gap-2 hover:bg-surface2 disabled:opacity-60 cursor-pointer"
-                >
-                  <Unlink className="w-4 h-4" />
-                  <span>
-                    {isSelfLinked || !isHost
-                      ? "Unlink my account"
-                      : "Unlink user account"}
-                  </span>
-                </button>
+                <>
+                  {player.linkedUid === uid && (
+                    <button
+                      type="button"
+                      onClick={() => navigate({ name: "profile" })}
+                      className="w-full min-h-12 px-4 rounded-xl border border-line-strong text-brand font-semibold text-sm flex items-center justify-center gap-2 hover:bg-surface2 cursor-pointer"
+                    >
+                      <User className="w-4 h-4" />
+                      <span>Edit my profile &amp; picture</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isInviteBusy}
+                    onClick={() => setShowUnlinkDialog(true)}
+                    className="w-full min-h-12 px-4 rounded-xl border border-line-strong text-ink font-semibold text-sm flex items-center justify-center gap-2 hover:bg-surface2 disabled:opacity-60 cursor-pointer"
+                  >
+                    <Unlink className="w-4 h-4" />
+                    <span>
+                      {isSelfLinked || !isHost
+                        ? "Unlink my account"
+                        : "Unlink user account"}
+                    </span>
+                  </button>
+                </>
               ) : null}
 
               {isHost && (
