@@ -17,13 +17,16 @@ const GUEST_PROFILE_KEY = "tichuCounterGuestProfile_v1";
 
 type Listener = (prefs: AppPreferences) => void;
 const listeners = new Set<Listener>();
+let memoryPrefs: AppPreferences | null = null;
+let memoryGuestMode: boolean | null = null;
+let memoryGuestProfile: UserProfile | null = null;
 
 function readRawPrefs(): AppPreferences {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
-    if (!raw) return { ...DEFAULT_PREFERENCES };
+    if (!raw) return memoryPrefs ? { ...memoryPrefs } : { ...DEFAULT_PREFERENCES };
     const parsed = JSON.parse(raw) as Partial<AppPreferences>;
-    return {
+    const hydrated: AppPreferences = {
       themeMode: parseThemeMode(parsed.themeMode),
       winThreshold:
         typeof parsed.winThreshold === "number" && parsed.winThreshold >= 1
@@ -45,24 +48,33 @@ function readRawPrefs(): AppPreferences {
           ? parsed.quickTeamBName.trim().slice(0, 60)
           : "Team B",
     };
+    memoryPrefs = hydrated;
+    return { ...hydrated };
   } catch {
-    return { ...DEFAULT_PREFERENCES };
+    return memoryPrefs ? { ...memoryPrefs } : { ...DEFAULT_PREFERENCES };
   }
 }
 
 function writeRawPrefs(next: AppPreferences) {
-  localStorage.setItem(PREFS_KEY, JSON.stringify(next));
-  listeners.forEach((fn) => fn(next));
+  memoryPrefs = { ...next };
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+  } catch {
+    // Keep memoryPrefs active even if storage quota is full or blocked in iframe
+  }
+  listeners.forEach((fn) => fn(memoryPrefs!));
 }
 
 function readRawGuestProfile(): UserProfile {
   try {
     const raw = localStorage.getItem(GUEST_PROFILE_KEY);
     if (!raw) {
-      return { displayName: "Guest", bio: "", avatarUrl: null };
+      return memoryGuestProfile
+        ? { ...memoryGuestProfile }
+        : { displayName: "Guest", bio: "", avatarUrl: null };
     }
     const parsed = JSON.parse(raw) as Partial<UserProfile>;
-    return {
+    const hydrated: UserProfile = {
       displayName:
         typeof parsed.displayName === "string" && parsed.displayName.trim()
           ? parsed.displayName.trim().slice(0, MAX_PROFILE_NAME_LENGTH)
@@ -73,8 +85,12 @@ function readRawGuestProfile(): UserProfile {
           : "",
       avatarUrl: normalizeProfileAvatar(parsed.avatarUrl),
     };
+    memoryGuestProfile = hydrated;
+    return { ...hydrated };
   } catch {
-    return { displayName: "Guest", bio: "", avatarUrl: null };
+    return memoryGuestProfile
+      ? { ...memoryGuestProfile }
+      : { displayName: "Guest", bio: "", avatarUrl: null };
   }
 }
 
@@ -90,14 +106,26 @@ export const preferencesStore = {
   },
 
   isGuestModeActive(): boolean {
-    return localStorage.getItem(GUEST_MODE_KEY) === "true";
+    try {
+      const val = localStorage.getItem(GUEST_MODE_KEY);
+      if (val === "true") return true;
+      if (val === null && memoryGuestMode != null) return memoryGuestMode;
+      return false;
+    } catch {
+      return memoryGuestMode ?? false;
+    }
   },
 
   setGuestModeActive(active: boolean) {
-    if (active) {
-      localStorage.setItem(GUEST_MODE_KEY, "true");
-    } else {
-      localStorage.removeItem(GUEST_MODE_KEY);
+    memoryGuestMode = active;
+    try {
+      if (active) {
+        localStorage.setItem(GUEST_MODE_KEY, "true");
+      } else {
+        localStorage.removeItem(GUEST_MODE_KEY);
+      }
+    } catch {
+      // Fallback kept in memoryGuestMode
     }
   },
 
@@ -106,7 +134,14 @@ export const preferencesStore = {
   },
 
   hasCustomGuestProfile(): boolean {
-    return localStorage.getItem(GUEST_PROFILE_KEY) !== null;
+    try {
+      return (
+        localStorage.getItem(GUEST_PROFILE_KEY) !== null ||
+        memoryGuestProfile !== null
+      );
+    } catch {
+      return memoryGuestProfile !== null;
+    }
   },
 
   setGuestProfile(profile: UserProfile) {
@@ -116,12 +151,22 @@ export const preferencesStore = {
       bio: profile.bio.trim().slice(0, MAX_PROFILE_BIO_LENGTH),
       avatarUrl: normalizeProfileAvatar(profile.avatarUrl),
     };
-    localStorage.setItem(GUEST_PROFILE_KEY, JSON.stringify(clean));
+    memoryGuestProfile = clean;
+    try {
+      localStorage.setItem(GUEST_PROFILE_KEY, JSON.stringify(clean));
+    } catch {
+      // Fallback kept in memoryGuestProfile
+    }
     listeners.forEach((fn) => fn(readRawPrefs()));
   },
 
   clearGuestProfile() {
-    localStorage.removeItem(GUEST_PROFILE_KEY);
+    memoryGuestProfile = null;
+    try {
+      localStorage.removeItem(GUEST_PROFILE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
   },
 
   setThemeMode(mode: ThemeMode) {

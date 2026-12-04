@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
   ChevronDown,
   Copy,
   Eye,
@@ -58,6 +59,7 @@ interface TeamScoringCardProps {
   previewDelta: number;
   tichuCall: TichuCall;
   doubleWin: boolean;
+  anyDoubleWin: boolean;
   accentIndex: number;
   onMinus: () => void;
   onPlus: () => void;
@@ -77,6 +79,7 @@ function TeamScoringCard({
   previewDelta,
   tichuCall,
   doubleWin,
+  anyDoubleWin,
   accentIndex,
   onMinus,
   onPlus,
@@ -86,6 +89,7 @@ function TeamScoringCard({
   const [localName, setLocalName] = useState(teamName);
   const [isFocused, setIsFocused] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPlacement, setMenuPlacement] = useState<"up" | "down">("up");
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -96,22 +100,41 @@ function TeamScoringCard({
 
   useEffect(() => {
     if (!menuOpen) return;
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: PointerEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
       }
     };
-    window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [menuOpen]);
+
+  const toggleMenu = () => {
+    if (!menuOpen && menuRef.current) {
+      const rect = menuRef.current.getBoundingClientRect();
+      const spaceAbove = rect.top - 72;
+      const spaceBelow = window.innerHeight - rect.bottom - 72;
+      setMenuPlacement(spaceAbove >= 250 || spaceAbove >= spaceBelow ? "up" : "down");
+    }
+    setMenuOpen((o) => !o);
+  };
 
   const idx = accentIndex % 3;
   const topClass = TEAM_TOP_CLASSES[idx];
   const textClass = TEAM_TEXT_CLASSES[idx];
 
   return (
-    <div className="rounded-2xl bg-surface border border-line overflow-hidden flex flex-col">
-      <div className={`h-1 w-full ${topClass}`} />
+    <div className="rounded-2xl bg-surface border border-line flex flex-col">
+      <div className="rounded-t-[15px] overflow-hidden">
+        <div className={`h-1 w-full ${topClass}`} />
+      </div>
       <div className="flex-1 p-2.5 sm:p-3.5 flex flex-col items-center gap-2.5">
         {editableName ? (
           <div className="w-full flex items-center gap-1 rounded-lg border border-line px-2 py-1.5 focus-within:border-brand">
@@ -160,80 +183,155 @@ function TeamScoringCard({
         </div>
 
         {/* Linked +/-5 stepper pill */}
-        <div className="w-full rounded-full bg-surface2 border border-line p-1 flex items-center justify-between gap-1">
-          <button
-            type="button"
-            disabled={!enabled}
-            onClick={onMinus}
-            aria-label="Decrease points by 5"
-            className={`w-11 h-11 sm:w-12 sm:h-12 shrink-0 rounded-full bg-surface border border-line flex items-center justify-center transition-colors ${
-              enabled
-                ? "text-ink hover:bg-surface3 active:scale-95 cursor-pointer"
-                : "text-ink-faint opacity-50 cursor-not-allowed"
-            }`}
-          >
-            <Minus className="w-5 h-5" />
-          </button>
+        {(() => {
+          const stepperEnabled = enabled && !anyDoubleWin;
+          return (
+            <div
+              className={`w-full rounded-full bg-surface2 border border-line p-1 flex items-center justify-between gap-1 transition-opacity ${
+                anyDoubleWin && enabled ? "opacity-65" : ""
+              }`}
+              title={
+                anyDoubleWin
+                  ? "Card points are ignored while Double win is active"
+                  : undefined
+              }
+            >
+              <button
+                type="button"
+                disabled={!stepperEnabled}
+                onClick={onMinus}
+                aria-label="Decrease points by 5"
+                className={`w-11 h-11 sm:w-12 sm:h-12 shrink-0 rounded-full bg-surface border border-line flex items-center justify-center transition-colors ${
+                  stepperEnabled
+                    ? "text-ink hover:bg-surface3 active:scale-95 cursor-pointer"
+                    : "text-ink-faint opacity-50 cursor-not-allowed"
+                }`}
+              >
+                <Minus className="w-5 h-5" />
+              </button>
 
-          <span
-            className={`font-mono text-base sm:text-lg font-bold tabular-nums text-center flex-1 ${
-              enabled ? "text-ink" : "text-ink-faint"
-            }`}
-          >
-            {previewDelta}
-          </span>
+              <span
+                className={`font-mono text-base sm:text-lg font-bold tabular-nums text-center flex-1 ${
+                  !enabled
+                    ? "text-ink-faint"
+                    : doubleWin
+                      ? "text-success"
+                      : anyDoubleWin
+                        ? "text-ink-muted"
+                        : "text-ink"
+                }`}
+              >
+                {previewDelta}
+              </span>
 
-          <button
-            type="button"
-            disabled={!enabled}
-            onClick={onPlus}
-            aria-label="Increase points by 5"
-            className={`w-11 h-11 sm:w-12 sm:h-12 shrink-0 rounded-full bg-surface border border-line flex items-center justify-center transition-colors ${
-              enabled
-                ? "text-ink hover:bg-surface3 active:scale-95 cursor-pointer"
-                : "text-ink-faint opacity-50 cursor-not-allowed"
-            }`}
-          >
-            <Plus className="w-5 h-5" />
-          </button>
-        </div>
+              <button
+                type="button"
+                disabled={!stepperEnabled}
+                onClick={onPlus}
+                aria-label="Increase points by 5"
+                className={`w-11 h-11 sm:w-12 sm:h-12 shrink-0 rounded-full bg-surface border border-line flex items-center justify-center transition-colors ${
+                  stepperEnabled
+                    ? "text-ink hover:bg-surface3 active:scale-95 cursor-pointer"
+                    : "text-ink-faint opacity-50 cursor-not-allowed"
+                }`}
+              >
+                <Plus className="w-5 h-5" />
+              </button>
+            </div>
+          );
+        })()}
 
         {/* Tichu modifier selector */}
         <div className="relative w-full" ref={menuRef}>
-          <button
-            type="button"
-            disabled={!enabled}
-            onClick={() => setMenuOpen((o) => !o)}
-            className={`w-full min-h-11 px-2.5 py-2 rounded-xl bg-surface2 border border-line text-xs sm:text-sm font-semibold flex items-center justify-between gap-1 transition-colors ${
-              enabled
-                ? "text-ink hover:border-line-strong cursor-pointer"
-                : "text-ink-faint opacity-50 cursor-not-allowed"
-            }`}
-          >
-            <span className="truncate">{TICHU_CALL_META[tichuCall].label}</span>
-            <ChevronDown className="w-4 h-4 text-ink-muted shrink-0" />
-          </button>
+          {(() => {
+            const activeMeta = TICHU_CALL_META[tichuCall];
+            const isWin = activeMeta.mod > 0;
+            const isLoss = activeMeta.mod < 0;
+            const triggerClasses = !enabled
+              ? "bg-surface2 border-line text-ink-faint opacity-50 cursor-not-allowed"
+              : isWin
+                ? "bg-success/10 border-success/45 text-success hover:border-success cursor-pointer"
+                : isLoss
+                  ? "bg-danger/10 border-danger/45 text-danger hover:border-danger cursor-pointer"
+                  : "bg-surface2 border-line text-ink hover:border-line-strong cursor-pointer";
+            const chevronClasses = !enabled
+              ? "text-ink-faint"
+              : isWin
+                ? "text-success/80"
+                : isLoss
+                  ? "text-danger/80"
+                  : "text-ink-muted";
+
+            return (
+              <button
+                type="button"
+                disabled={!enabled}
+                aria-haspopup="listbox"
+                aria-expanded={menuOpen}
+                onClick={toggleMenu}
+                className={`w-full min-h-11 px-2.5 py-2 rounded-xl border text-xs sm:text-sm font-semibold flex items-center justify-between gap-1 transition-colors ${triggerClasses}`}
+              >
+                <span className="truncate">{activeMeta.label}</span>
+                <ChevronDown className={`w-4 h-4 shrink-0 ${chevronClasses}`} />
+              </button>
+            );
+          })()}
 
           {menuOpen && enabled && (
-            <div className="absolute left-0 right-0 bottom-full mb-1 rounded-xl bg-surface border border-line-strong shadow-lg py-1 z-20">
+            <div
+              role="listbox"
+              aria-label="Tichu call"
+              className={`absolute min-w-full w-max max-w-[min(240px,85vw)] rounded-xl bg-surface border border-line-strong shadow-lg py-1 z-40 max-h-[min(280px,55dvh)] overflow-y-auto ${
+                sideTag === "team_a" ? "left-0" : "right-0"
+              } ${menuPlacement === "up" ? "bottom-full mb-1" : "top-full mt-1"}`}
+            >
               {TICHU_CALL_OPTIONS.map((option) => {
                 const selected = option.call === tichuCall;
+                const isNone = option.call === TichuCall.NONE;
+                const isWin = option.mod > 0;
+                const modText =
+                  option.mod > 0 ? `+${option.mod}` : `${option.mod}`;
+
+                const itemColorClasses = isNone
+                  ? selected
+                    ? "font-bold text-ink bg-surface2"
+                    : "font-medium text-ink-muted hover:bg-surface2/70 hover:text-ink"
+                  : isWin
+                    ? selected
+                      ? "font-bold text-success bg-success/12"
+                      : "font-semibold text-success hover:bg-success/8"
+                    : selected
+                      ? "font-bold text-danger bg-danger/12"
+                      : "font-semibold text-danger hover:bg-danger/8";
+
+                const modColorClasses = isNone
+                  ? "text-ink-faint"
+                  : isWin
+                    ? "text-success"
+                    : "text-danger";
+
                 return (
-                  <button
-                    key={option.call}
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onSelectTichu(option.call);
-                    }}
-                    className={`w-full text-left px-3 py-2.5 text-sm cursor-pointer transition-colors ${
-                      selected
-                        ? "font-bold text-brand bg-brand/10"
-                        : "text-ink hover:bg-surface2"
-                    }`}
-                  >
-                    {option.label}
-                  </button>
+                  <div key={option.call}>
+                    {isNone && <div className="my-1 border-t border-line" />}
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onSelectTichu(option.call);
+                      }}
+                      className={`w-full text-left px-3 py-2.5 text-sm cursor-pointer transition-colors flex items-center justify-between gap-3 ${itemColorClasses}`}
+                    >
+                      <span>{option.label}</span>
+                      <span
+                        className={`font-mono text-xs font-bold tabular-nums ${modColorClasses}`}
+                      >
+                        {modText}
+                      </span>
+                    </button>
+                    {isNone && <div className="my-1 border-t border-line" />}
+                  </div>
                 );
               })}
             </div>
@@ -241,22 +339,41 @@ function TeamScoringCard({
         </div>
 
         {/* Double Win toggle */}
-        <label
-          className={`w-full min-h-11 px-2 rounded-xl flex items-center justify-center gap-2 select-none transition-colors ${
-            enabled
-              ? "cursor-pointer hover:bg-surface2/60 text-ink-muted"
-              : "opacity-50 cursor-not-allowed text-ink-faint"
+        <button
+          type="button"
+          role="switch"
+          aria-checked={doubleWin}
+          disabled={!enabled}
+          onClick={() => onToggleDoubleWin(!doubleWin)}
+          className={`w-full min-h-11 px-2.5 py-2 rounded-xl border text-xs sm:text-sm flex items-center justify-between gap-1.5 select-none transition-colors ${
+            !enabled
+              ? "bg-surface2 border-line text-ink-faint opacity-50 cursor-not-allowed"
+              : doubleWin
+                ? "bg-success/12 border-success/50 text-success font-bold cursor-pointer"
+                : "bg-surface2 border-line text-ink-muted font-medium hover:border-line-strong hover:text-ink cursor-pointer"
           }`}
         >
-          <input
-            type="checkbox"
-            checked={doubleWin}
-            disabled={!enabled}
-            onChange={(e) => onToggleDoubleWin(e.target.checked)}
-            className="w-4 h-4 accent-brand rounded cursor-pointer disabled:cursor-not-allowed"
-          />
-          <span className="text-xs sm:text-sm font-medium">Double win</span>
-        </label>
+          <span className="flex items-center gap-2 min-w-0">
+            <span
+              aria-hidden="true"
+              className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                doubleWin
+                  ? "bg-success border-success text-white"
+                  : "bg-surface border-line-strong"
+              }`}
+            >
+              {doubleWin && <Check className="w-3 h-3 stroke-[3]" />}
+            </span>
+            <span className="truncate">Double win</span>
+          </span>
+          <span
+            className={`font-mono text-xs font-bold tabular-nums shrink-0 ${
+              doubleWin ? "text-success" : "text-ink-faint"
+            }`}
+          >
+            +200
+          </span>
+        </button>
       </div>
     </div>
   );
@@ -1021,6 +1138,9 @@ export function ScoreboardScreen() {
               previewDelta={viewModel.previewDeltaA}
               tichuCall={scoreboardDraft.teamA.tichuCall}
               doubleWin={scoreboardDraft.teamA.doubleWin}
+              anyDoubleWin={
+                scoreboardDraft.teamA.doubleWin || scoreboardDraft.teamB.doubleWin
+              }
               accentIndex={viewModel.activeIndices[0] ?? 0}
               onMinus={() =>
                 setScoreboardDraft((d) => adjustCardPoints(d, true, -1))
@@ -1052,6 +1172,9 @@ export function ScoreboardScreen() {
               previewDelta={viewModel.previewDeltaB}
               tichuCall={scoreboardDraft.teamB.tichuCall}
               doubleWin={scoreboardDraft.teamB.doubleWin}
+              anyDoubleWin={
+                scoreboardDraft.teamA.doubleWin || scoreboardDraft.teamB.doubleWin
+              }
               accentIndex={viewModel.activeIndices[1] ?? 1}
               onMinus={() =>
                 setScoreboardDraft((d) => adjustCardPoints(d, false, -1))

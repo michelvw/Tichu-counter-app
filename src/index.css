@@ -42,7 +42,7 @@
   color-scheme: light;
 }
 
-.dark {
+html.dark {
   --bg: #111B16;
   --surface: #1B2921;
   --surface2: #26372B;

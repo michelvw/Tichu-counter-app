@@ -167,6 +167,7 @@ export class FirestoreTichuRepository implements TichuRepository {
   private liveShares: LiveShare[] = [];
   private streamError: string | null = null;
   private pendingGuestMerge: PendingGuestData | null = null;
+  private localThemeOverride: ThemeMode | null = null;
 
   constructor(uid: string, displayName: string, email: string | null) {
     this.currentUserId = uid;
@@ -238,8 +239,16 @@ export class FirestoreTichuRepository implements TichuRepository {
               snap,
               preferencesStore.getSnapshot()
             );
-            preferencesStore.setThemeMode(parsed.themeMode);
-            this.preferences = parsed;
+            const effectiveTheme =
+              this.localThemeOverride != null &&
+              parsed.themeMode !== this.localThemeOverride
+                ? this.localThemeOverride
+                : parsed.themeMode;
+            if (parsed.themeMode === this.localThemeOverride) {
+              this.localThemeOverride = null;
+            }
+            preferencesStore.setThemeMode(effectiveTheme);
+            this.preferences = { ...parsed, themeMode: effectiveTheme };
             this.profile = userProfileFromSnapshot(snap, fallbackDisplay);
           }
           this.emit();
@@ -3221,13 +3230,15 @@ export class FirestoreTichuRepository implements TichuRepository {
   }
 
   async setThemeMode(mode: ThemeMode): Promise<void> {
+    this.localThemeOverride = mode;
     preferencesStore.setThemeMode(mode);
     this.preferences = { ...this.preferences, themeMode: mode };
     this.emit();
     try {
       await this.updateUserField("themeMode", mode);
-    } catch {
+    } catch (error) {
       // Keep local theme choice applied even if offline or before cloud doc syncs
+      console.warn("Could not sync themeMode to cloud:", error);
     }
   }
 

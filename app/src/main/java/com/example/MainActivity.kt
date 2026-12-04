@@ -11,6 +11,8 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.webkit.JavascriptInterface
+import android.webkit.ServiceWorkerClient
+import android.webkit.ServiceWorkerController
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -89,6 +91,19 @@ class MainActivity : Activity() {
                 cacheMode = WebSettings.LOAD_NO_CACHE
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             }
+            clearCache(true)
+
+            ServiceWorkerController.getInstance().setServiceWorkerClient(
+                object : ServiceWorkerClient() {
+                    override fun shouldInterceptRequest(
+                        request: WebResourceRequest
+                    ): WebResourceResponse? {
+                        val uri = request.url
+                        if (uri.host != ASSET_HOST) return null
+                        return serveBundledAsset(uri.path)
+                    }
+                }
+            )
 
             addJavascriptInterface(AndroidAuthBridge(), "AndroidAuthBridge")
 

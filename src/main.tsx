@@ -6,7 +6,7 @@ import "./index.css";
 
 if (typeof window !== "undefined" && "serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    if (isRunningInAndroidApk()) {
+    if (isRunningInAndroidApk() || !import.meta.env.PROD) {
       const hadController = Boolean(navigator.serviceWorker.controller);
       void navigator.serviceWorker.getRegistrations().then(async (regs) => {
         if (regs.length === 0) return;

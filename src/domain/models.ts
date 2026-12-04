@@ -86,9 +86,9 @@ export const TICHU_CALL_META: Record<TichuCall, TichuCallMeta> = {
 };
 
 export const TICHU_CALL_OPTIONS: TichuCallMeta[] = [
-  TICHU_CALL_META[TichuCall.NONE],
-  TICHU_CALL_META[TichuCall.TICHU_WON],
   TICHU_CALL_META[TichuCall.GRAND_TICHU_WON],
+  TICHU_CALL_META[TichuCall.TICHU_WON],
+  TICHU_CALL_META[TichuCall.NONE],
   TICHU_CALL_META[TichuCall.TICHU_LOST],
   TICHU_CALL_META[TichuCall.GRAND_TICHU_LOST],
 ];

@@ -28,6 +28,7 @@ export function SettingsScreen() {
     navigate,
     signInWithGoogle,
     signOut,
+    showToast,
   } = useAppContext();
 
   const winThreshold = snapshot.preferences.winThreshold;
@@ -396,18 +397,18 @@ export function SettingsScreen() {
                       try {
                         await repository.setThemeMode(mode.key);
                       } catch (err) {
-                        showFeedback(
+                        const msg =
                           err instanceof Error
                             ? err.message
-                            : "Could not save appearance setting.",
-                          true
-                        );
+                            : "Could not save appearance setting.";
+                        showFeedback(msg, true);
+                        showToast(msg, true);
                       }
                     }}
-                    className={`w-full min-h-12 px-3 rounded-xl flex items-center gap-3 text-left transition-colors cursor-pointer ${
+                    className={`w-full min-h-12 px-3 rounded-xl border flex items-center gap-3 text-left transition-colors cursor-pointer ${
                       selected
-                        ? "bg-brand/10 text-ink font-semibold"
-                        : "hover:bg-surface2/60 text-ink"
+                        ? "bg-brand/10 border-brand/35 text-ink font-semibold"
+                        : "border-transparent hover:bg-surface2/60 text-ink"
                     }`}
                   >
                     <span
