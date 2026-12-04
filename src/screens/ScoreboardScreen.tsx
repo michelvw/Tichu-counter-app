@@ -121,7 +121,7 @@ function TeamScoringCard({
       const rect = menuRef.current.getBoundingClientRect();
       const spaceAbove = rect.top - 72;
       const spaceBelow = window.innerHeight - rect.bottom - 72;
-      setMenuPlacement(spaceAbove >= 250 || spaceAbove >= spaceBelow ? "up" : "down");
+      setMenuPlacement(spaceAbove >= 265 || spaceAbove >= spaceBelow ? "up" : "down");
     }
     setMenuOpen((o) => !o);
   };
@@ -135,9 +135,9 @@ function TeamScoringCard({
       <div className="rounded-t-[15px] overflow-hidden">
         <div className={`h-1 w-full ${topClass}`} />
       </div>
-      <div className="flex-1 p-2.5 sm:p-3.5 flex flex-col items-center gap-2.5">
+      <div className="flex-1 p-2.5 min-[390px]:p-3 sm:p-4 flex flex-col items-center gap-2.5 min-[390px]:gap-3 sm:gap-3.5">
         {editableName ? (
-          <div className="w-full flex items-center gap-1 rounded-lg border border-line px-2 py-1.5 focus-within:border-brand">
+          <div className="w-full flex items-center gap-1.5 rounded-xl border border-line px-2.5 py-2 focus-within:border-brand">
             <input
               type="text"
               value={localName}
@@ -155,19 +155,19 @@ function TeamScoringCard({
                 setLocalName(e.target.value);
                 onNameChange(e.target.value);
               }}
-              className="w-full min-w-0 bg-transparent text-center text-sm sm:text-base font-bold text-ink focus:outline-none"
+              className="w-full min-w-0 bg-transparent text-center text-[15px] sm:text-base font-bold text-ink focus:outline-none"
             />
-            <Pencil className="w-3.5 h-3.5 text-ink-faint shrink-0" />
+            <Pencil className="w-4 h-4 text-ink-faint shrink-0" />
           </div>
         ) : (
           <div className="w-full text-center">
-            <div className="text-xs sm:text-sm font-bold text-ink min-h-[36px] flex items-center justify-center leading-tight line-clamp-2">
+            <div className="text-sm sm:text-base font-bold text-ink min-h-[40px] flex items-center justify-center leading-tight line-clamp-2">
               {teamName}
             </div>
             {reserveSubtitleSpace && (
-              <div className="min-h-[18px] flex items-center justify-center">
+              <div className="min-h-[20px] flex items-center justify-center">
                 {subtitle && (
-                  <span className="text-[11px] font-medium text-ink-muted truncate max-w-full">
+                  <span className="text-xs font-medium text-ink-muted truncate max-w-full">
                     {subtitle}
                   </span>
                 )}
@@ -177,7 +177,7 @@ function TeamScoringCard({
         )}
 
         <div
-          className={`font-mono text-4xl sm:text-5xl font-extrabold tabular-nums tracking-tight ${textClass}`}
+          className={`font-mono text-5xl sm:text-[54px] leading-none py-0.5 font-extrabold tabular-nums tracking-tight ${textClass}`}
         >
           {totalScore}
         </div>
@@ -187,7 +187,7 @@ function TeamScoringCard({
           const stepperEnabled = enabled && !anyDoubleWin;
           return (
             <div
-              className={`w-full rounded-full bg-surface2 border border-line p-1 flex items-center justify-between gap-1 transition-opacity ${
+              className={`w-full rounded-full bg-surface2 border border-line p-1 flex items-center justify-between gap-0.5 min-[390px]:gap-1 transition-opacity ${
                 anyDoubleWin && enabled ? "opacity-65" : ""
               }`}
               title={
@@ -201,7 +201,7 @@ function TeamScoringCard({
                 disabled={!stepperEnabled}
                 onClick={onMinus}
                 aria-label="Decrease points by 5"
-                className={`w-11 h-11 sm:w-12 sm:h-12 shrink-0 rounded-full bg-surface border border-line flex items-center justify-center transition-colors ${
+                className={`w-10 h-11 min-[390px]:w-11 min-[390px]:h-11 sm:w-12 sm:h-12 shrink-0 rounded-full bg-surface border border-line flex items-center justify-center transition-colors ${
                   stepperEnabled
                     ? "text-ink hover:bg-surface3 active:scale-95 cursor-pointer"
                     : "text-ink-faint opacity-50 cursor-not-allowed"
@@ -211,7 +211,7 @@ function TeamScoringCard({
               </button>
 
               <span
-                className={`font-mono text-base sm:text-lg font-bold tabular-nums text-center flex-1 ${
+                className={`font-mono text-base min-[390px]:text-lg sm:text-xl font-bold tabular-nums text-center flex-1 ${
                   !enabled
                     ? "text-ink-faint"
                     : doubleWin
@@ -229,7 +229,7 @@ function TeamScoringCard({
                 disabled={!stepperEnabled}
                 onClick={onPlus}
                 aria-label="Increase points by 5"
-                className={`w-11 h-11 sm:w-12 sm:h-12 shrink-0 rounded-full bg-surface border border-line flex items-center justify-center transition-colors ${
+                className={`w-10 h-11 min-[390px]:w-11 min-[390px]:h-11 sm:w-12 sm:h-12 shrink-0 rounded-full bg-surface border border-line flex items-center justify-center transition-colors ${
                   stepperEnabled
                     ? "text-ink hover:bg-surface3 active:scale-95 cursor-pointer"
                     : "text-ink-faint opacity-50 cursor-not-allowed"
@@ -269,7 +269,7 @@ function TeamScoringCard({
                 aria-haspopup="listbox"
                 aria-expanded={menuOpen}
                 onClick={toggleMenu}
-                className={`w-full min-h-11 px-2.5 py-2 rounded-xl border text-xs sm:text-sm font-semibold flex items-center justify-between gap-1 transition-colors ${triggerClasses}`}
+                className={`w-full min-h-12 px-2.5 min-[390px]:px-3 py-2.5 rounded-xl border text-[13px] min-[390px]:text-sm font-semibold flex items-center justify-between gap-1 transition-colors ${triggerClasses}`}
               >
                 <span className="truncate">{activeMeta.label}</span>
                 <ChevronDown className={`w-4 h-4 shrink-0 ${chevronClasses}`} />
@@ -281,7 +281,7 @@ function TeamScoringCard({
             <div
               role="listbox"
               aria-label="Tichu call"
-              className={`absolute min-w-full w-max max-w-[min(240px,85vw)] rounded-xl bg-surface border border-line-strong shadow-lg py-1 z-40 max-h-[min(280px,55dvh)] overflow-y-auto ${
+              className={`absolute min-w-full w-max max-w-[min(256px,85vw)] rounded-xl bg-surface border border-line-strong shadow-lg py-1 z-40 max-h-[min(300px,55dvh)] overflow-y-auto ${
                 sideTag === "team_a" ? "left-0" : "right-0"
               } ${menuPlacement === "up" ? "bottom-full mb-1" : "top-full mt-1"}`}
             >
@@ -321,11 +321,11 @@ function TeamScoringCard({
                         setMenuOpen(false);
                         onSelectTichu(option.call);
                       }}
-                      className={`w-full text-left px-3 py-2.5 text-sm cursor-pointer transition-colors flex items-center justify-between gap-3 ${itemColorClasses}`}
+                      className={`w-full text-left px-3.5 py-3 text-[15px] cursor-pointer transition-colors flex items-center justify-between gap-3 ${itemColorClasses}`}
                     >
                       <span>{option.label}</span>
                       <span
-                        className={`font-mono text-xs font-bold tabular-nums ${modColorClasses}`}
+                        className={`font-mono text-[13px] font-bold tabular-nums ${modColorClasses}`}
                       >
                         {modText}
                       </span>
@@ -345,7 +345,7 @@ function TeamScoringCard({
           aria-checked={doubleWin}
           disabled={!enabled}
           onClick={() => onToggleDoubleWin(!doubleWin)}
-          className={`w-full min-h-11 px-2.5 py-2 rounded-xl border text-xs sm:text-sm flex items-center justify-between gap-1.5 select-none transition-colors ${
+          className={`w-full min-h-12 px-2.5 min-[390px]:px-3 py-2.5 rounded-xl border text-[13px] min-[390px]:text-sm flex items-center justify-between gap-1.5 select-none transition-colors ${
             !enabled
               ? "bg-surface2 border-line text-ink-faint opacity-50 cursor-not-allowed"
               : doubleWin
@@ -356,18 +356,18 @@ function TeamScoringCard({
           <span className="flex items-center gap-2 min-w-0">
             <span
               aria-hidden="true"
-              className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
+              className={`w-[18px] h-[18px] rounded border flex items-center justify-center shrink-0 transition-colors ${
                 doubleWin
                   ? "bg-success border-success text-white"
                   : "bg-surface border-line-strong"
               }`}
             >
-              {doubleWin && <Check className="w-3 h-3 stroke-[3]" />}
+              {doubleWin && <Check className="w-3.5 h-3.5 stroke-[3]" />}
             </span>
             <span className="truncate">Double win</span>
           </span>
           <span
-            className={`font-mono text-xs font-bold tabular-nums shrink-0 ${
+            className={`font-mono text-xs min-[390px]:text-[13px] font-bold tabular-nums shrink-0 ${
               doubleWin ? "text-success" : "text-ink-faint"
             }`}
           >
@@ -918,12 +918,12 @@ export function ScoreboardScreen() {
       />
 
       {/* Info bar */}
-      <div className="bg-surface border-b border-line px-3.5 py-2 flex items-center justify-between gap-2">
-        <span className="text-xs font-bold tracking-[0.8px] text-ink-muted truncate">
+      <div className="bg-surface border-b border-line px-4 py-2.5 flex items-center justify-between gap-2">
+        <span className="text-[13px] font-bold tracking-[0.8px] text-ink-muted truncate">
           {infoLeftLabel}
         </span>
         {viewModel.dealerText && (
-          <span className="shrink-0 rounded-full bg-brand/12 text-brand text-[11px] font-bold px-2.5 py-0.5 truncate max-w-[55%]">
+          <span className="shrink-0 rounded-full bg-brand/12 text-brand text-xs font-bold px-3 py-0.5 truncate max-w-[55%]">
             {viewModel.dealerText}
           </span>
         )}
@@ -1045,22 +1045,22 @@ export function ScoreboardScreen() {
       )}
 
       {/* Main Content */}
-      <main className="flex-1 px-3 py-3 sm:p-5 flex justify-center">
-        <div className="w-full max-w-[680px] space-y-3">
+      <main className="flex-1 px-3 min-[390px]:px-3.5 py-4 sm:p-5 flex justify-center">
+        <div className="w-full max-w-[680px] space-y-3.5 sm:space-y-4">
           {viewModel.isThreeTeamMode ? (
-            <div className="space-y-1.5">
-              <div className="text-xs font-bold text-ink-muted text-center">
+            <div className="space-y-2">
+              <div className="text-sm font-bold text-ink-muted text-center">
                 Goal: {viewModel.winThreshold}
               </div>
-              <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5 items-stretch">
+              <div className="grid grid-cols-3 gap-2 sm:gap-2.5 items-stretch">
                 {viewModel.threeTeamCards.map((item) => (
                   <ThreeTeamSummaryItemCard key={item.teamIndex} item={item} />
                 ))}
               </div>
             </div>
           ) : (
-            <div className="rounded-2xl bg-surface border border-line px-3.5 py-3 space-y-2">
-              <div className="flex items-center justify-between text-xs font-bold">
+            <div className="rounded-2xl bg-surface border border-line px-4 py-3.5 space-y-2.5">
+              <div className="flex items-center justify-between text-sm font-bold">
                 <span className="text-brand">Goal: {viewModel.winThreshold}</span>
                 <span className="font-mono text-ink-faint tabular-nums">
                   {viewModel.teamAScore} – {viewModel.teamBScore}
@@ -1068,16 +1068,16 @@ export function ScoreboardScreen() {
               </div>
 
               <svg
-                viewBox="0 0 200 12"
+                viewBox="0 0 200 14"
                 preserveAspectRatio="none"
-                className="w-full h-3 rounded-full overflow-hidden"
+                className="w-full h-3.5 rounded-full overflow-hidden"
                 aria-hidden="true"
               >
                 <rect
                   x="0"
                   y="0"
                   width="200"
-                  height="12"
+                  height="14"
                   className="fill-surface3"
                 />
                 {ratioA > 0 && (
@@ -1085,7 +1085,7 @@ export function ScoreboardScreen() {
                     x="0"
                     y="0"
                     width={100 * ratioA}
-                    height="12"
+                    height="14"
                     className="fill-team-a-fill"
                   />
                 )}
@@ -1094,7 +1094,7 @@ export function ScoreboardScreen() {
                     x={200 - 100 * ratioB}
                     y="0"
                     width={100 * ratioB}
-                    height="12"
+                    height="14"
                     className="fill-team-b-fill"
                   />
                 )}
@@ -1102,12 +1102,12 @@ export function ScoreboardScreen() {
                   x="99"
                   y="0"
                   width="2"
-                  height="12"
+                  height="14"
                   className="fill-surface"
                 />
               </svg>
 
-              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold">
                 <span className="text-team-a truncate">
                   {viewModel.teamAName}:{" "}
                   {remainingA > 0 ? `${remainingA} left` : "Goal reached"}
@@ -1121,7 +1121,7 @@ export function ScoreboardScreen() {
           )}
 
           {/* Side-by-side team scoring cards */}
-          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 items-stretch">
+          <div className="grid grid-cols-2 gap-2.5 min-[390px]:gap-3 sm:gap-3.5 items-stretch">
             <TeamScoringCard
               sideTag="team_a"
               teamName={viewModel.teamAName}
@@ -1195,7 +1195,7 @@ export function ScoreboardScreen() {
             type="button"
             disabled={!viewModel.nextRoundEnabled}
             onClick={() => void handleSubmitNextRound()}
-            className={`w-full h-[54px] rounded-2xl text-base font-bold transition-colors ${
+            className={`w-full h-14 sm:h-[58px] rounded-2xl text-[17px] sm:text-lg font-bold transition-colors ${
               viewModel.nextRoundEnabled
                 ? "bg-brand text-on-brand hover:bg-brand-strong cursor-pointer"
                 : "bg-surface3 text-ink-faint cursor-not-allowed"

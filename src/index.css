@@ -95,6 +95,12 @@ html.dark {
 }
 
 @layer base {
+  @media (max-width: 767px) {
+    html {
+      font-size: 17px;
+    }
+  }
+
   html,
   body {
     font-family: var(--font-sans);
