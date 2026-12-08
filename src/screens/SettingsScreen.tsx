@@ -377,7 +377,7 @@ export function SettingsScreen() {
                 </button>
               </>
             )}
-            <PWAInstallButton />
+            <PWAInstallButton alwaysShowManualFallback />
           </section>
 
           {/* Appearance section */}

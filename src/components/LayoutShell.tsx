@@ -1,6 +1,7 @@
 import React from "react";
 import { ArrowLeft, Calculator, CalendarRange, Users } from "lucide-react";
 import { MainTab, useAppContext } from "../context/AppContext";
+import { PWAInstallBanner } from "./PWAComponents";
 import { UserAvatar } from "./UserAvatar";
 
 interface TopBarActionProps {
@@ -96,7 +97,7 @@ export function AppShell({
   showBottomNav?: boolean;
   children: React.ReactNode;
 }) {
-  const { tab, setTab, route, navigate, snapshot, toast, clearToast } =
+  const { tab, setTab, route, navigate, snapshot, toast, clearToast, showToast } =
     useAppContext();
 
   return (
@@ -162,6 +163,13 @@ export function AppShell({
 
       <div className="flex-1 min-w-0 flex flex-col min-h-dvh">
         <div className="flex-1 flex flex-col">{children}</div>
+        {showBottomNav && (
+          <PWAInstallBanner
+            onSnoozedFirstTime={() =>
+              showToast("You can install anytime from Settings.")
+            }
+          />
+        )}
 
         {showBottomNav && (
           <nav

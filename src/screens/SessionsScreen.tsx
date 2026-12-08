@@ -6,8 +6,10 @@ import {
   Pause,
   Play,
   Radio,
+  Share2,
   Square,
   Users,
+  X,
 } from "lucide-react";
 import { ConfirmActionDialog } from "../components/ConfirmActionDialog";
 import { EmptyStateCard } from "../components/EmptyStateCard";
@@ -15,6 +17,7 @@ import { TichuTopBar, TopBarLabeledAction } from "../components/LayoutShell";
 import { LineupPreviewSection } from "../components/LineupPreviewSection";
 import { LiveShareDialog } from "../components/LiveShareDialog";
 import { ManageGroupsDialog } from "../components/ManageGroupsDialog";
+import { SessionInfographicModal } from "../components/SessionInfographicModal";
 import { useAppContext } from "../context/AppContext";
 import {
   isValidLineupFor,
@@ -49,6 +52,12 @@ export function SessionsScreen() {
   const [showEndSessionDialog, setShowEndSessionDialog] = useState(false);
   const [showLiveShareDialog, setShowLiveShareDialog] = useState(false);
   const [showGroupsDialog, setShowGroupsDialog] = useState(false);
+  const [recentlyEndedSessionId, setRecentlyEndedSessionId] = useState<string | null>(
+    null
+  );
+  const [shareModalSessionId, setShareModalSessionId] = useState<string | null>(
+    null
+  );
   const [activeGroupFilter, setActiveGroupFilter] = useState<string>("__all__");
 
   const uid = repository.currentUserId;
@@ -269,6 +278,7 @@ export function SessionsScreen() {
     if (targetIds.length < 4 || targetIds.length > 6 || !previewLineup) return;
     try {
       await repository.startSession(targetIds, previewLineup);
+      setRecentlyEndedSessionId(null);
       setSelectedPlayerIds([]);
       setPreviewLineup(null);
       setPreviewSignature(null);
@@ -304,11 +314,16 @@ export function SessionsScreen() {
 
   const handleEndSession = async () => {
     if (!activeSession) return;
+    const endedId = activeSession.id;
+    const hadFinishedGames = hasPriorGames;
     try {
-      await repository.endSession(activeSession.id);
+      await repository.endSession(endedId);
       setPreviewLineup(null);
       setPreviewSignature(null);
       setSwapFirstPlayerId(null);
+      if (hadFinishedGames) {
+        setRecentlyEndedSessionId(endedId);
+      }
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : "Could not end session.",
@@ -354,6 +369,15 @@ export function SessionsScreen() {
       <ManageGroupsDialog
         open={showGroupsDialog}
         onDismiss={() => setShowGroupsDialog(false)}
+      />
+
+      <SessionInfographicModal
+        session={
+          shareModalSessionId
+            ? snapshot.sessions.find((s) => s.id === shareModalSessionId) ?? null
+            : null
+        }
+        onDismiss={() => setShareModalSessionId(null)}
       />
 
       <TichuTopBar
@@ -535,6 +559,38 @@ export function SessionsScreen() {
             </>
           ) : (
             <>
+              {recentlyEndedSessionId &&
+                snapshot.sessions.some((s) => s.id === recentlyEndedSessionId) && (
+                  <div className="rounded-2xl bg-surface border border-brand/35 p-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-ink">
+                        Session completed
+                      </div>
+                      <div className="text-xs text-ink-muted">
+                        Share a recap infographic with everyone at the table.
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setShareModalSessionId(recentlyEndedSessionId)}
+                        className="min-h-10 px-3.5 rounded-xl bg-brand text-on-brand text-xs font-bold flex items-center gap-1.5 hover:bg-brand-strong cursor-pointer whitespace-nowrap"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Share stats</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Dismiss share prompt"
+                        onClick={() => setRecentlyEndedSessionId(null)}
+                        className="w-10 h-10 rounded-xl flex items-center justify-center text-ink-muted hover:bg-surface2 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1 min-w-0">
                   <h2 className="text-2xl font-bold text-ink">New session</h2>

@@ -1,12 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, FolderKanban, History, Trash2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  FolderKanban,
+  History,
+  Share2,
+  Trash2,
+} from "lucide-react";
 import { ConfirmActionDialog } from "../components/ConfirmActionDialog";
 import { EmptyStateCard } from "../components/EmptyStateCard";
 import { TichuTopBar, TopBarLabeledAction } from "../components/LayoutShell";
 import { ManageGroupsDialog } from "../components/ManageGroupsDialog";
 import { RankingLeaderboardCard } from "../components/RankingLeaderboardCard";
+import { SessionInfographicModal } from "../components/SessionInfographicModal";
 import { useAppContext } from "../context/AppContext";
-import { collectPlayerGroupNames, Player } from "../domain/models";
+import { collectPlayerGroupNames, Player, Session } from "../domain/models";
 import {
   SessionDetailUiModel,
   SessionGameRowItem,
@@ -15,6 +23,7 @@ import {
 } from "../utils/sessionUiHelpers";
 
 interface HistorySessionItem {
+  session: Session;
   detail: SessionDetailUiModel;
   groupNames: string[];
   groupKeys: Set<string>;
@@ -26,6 +35,7 @@ export function SessionHistoryScreen() {
   const [selectedGroupFilter, setSelectedGroupFilter] =
     useState<string>("__all__");
   const [showGroupsDialog, setShowGroupsDialog] = useState(false);
+  const [sessionToShare, setSessionToShare] = useState<Session | null>(null);
   const [sessionToDelete, setSessionToDelete] =
     useState<SessionDetailUiModel | null>(null);
   const [gameToDelete, setGameToDelete] = useState<SessionGameRowItem | null>(
@@ -72,6 +82,7 @@ export function SessionHistoryScreen() {
           a.toLowerCase().localeCompare(b.toLowerCase())
         );
         return {
+          session: s,
           detail,
           groupNames: sortedGroups,
           groupKeys: new Set(groupMap.keys()),
@@ -171,6 +182,11 @@ export function SessionHistoryScreen() {
       <ManageGroupsDialog
         open={showGroupsDialog}
         onDismiss={() => setShowGroupsDialog(false)}
+      />
+
+      <SessionInfographicModal
+        session={sessionToShare}
+        onDismiss={() => setSessionToShare(null)}
       />
 
       <TichuTopBar
@@ -283,7 +299,8 @@ export function SessionHistoryScreen() {
               onAction={() => setSelectedGroupFilter("__all__")}
             />
           ) : (
-            filteredSessions.map(({ detail: session, groupNames: sGroups }) => {
+            filteredSessions.map(
+              ({ session: rawSession, detail: session, groupNames: sGroups }) => {
               const expanded = Boolean(expandedIds[session.sessionId]);
               const formattedDate = new Intl.DateTimeFormat(undefined, {
                 dateStyle: "medium",
@@ -330,16 +347,28 @@ export function SessionHistoryScreen() {
                     )}
                   </button>
 
-                  {session.isOwnedByCurrentUser && (
-                    <div className="px-2.5 pb-1 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => setSessionToDelete(session)}
-                        className="min-h-11 px-3 rounded-xl text-sm font-semibold text-danger hover:bg-danger/10 flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                        <span>Delete session</span>
-                      </button>
+                  {(session.gamesPlayedCount > 0 || session.isOwnedByCurrentUser) && (
+                    <div className="px-2.5 pb-1.5 flex items-center justify-end gap-1">
+                      {session.gamesPlayedCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSessionToShare(rawSession)}
+                          className="min-h-11 px-3 rounded-xl text-sm font-semibold text-brand hover:bg-brand/10 flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Share2 className="w-4 h-4" />
+                          <span>Share</span>
+                        </button>
+                      )}
+                      {session.isOwnedByCurrentUser && (
+                        <button
+                          type="button"
+                          onClick={() => setSessionToDelete(session)}
+                          className="min-h-11 px-3 rounded-xl text-sm font-semibold text-danger hover:bg-danger/10 flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                          <span>Delete session</span>
+                        </button>
+                      )}
                     </div>
                   )}
 

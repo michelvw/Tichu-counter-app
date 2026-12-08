@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { Info } from "lucide-react";
+import { Info, Share2 } from "lucide-react";
 import { ConfirmActionDialog } from "../components/ConfirmActionDialog";
 import { EmptyStateCard } from "../components/EmptyStateCard";
-import { TichuTopBar } from "../components/LayoutShell";
+import { TichuTopBar, TopBarLabeledAction } from "../components/LayoutShell";
 import { RankingLeaderboardCard } from "../components/RankingLeaderboardCard";
+import { SessionInfographicModal } from "../components/SessionInfographicModal";
 import { useAppContext } from "../context/AppContext";
 import { Player } from "../domain/models";
 import {
@@ -16,6 +17,7 @@ import {
 export function SessionDetailsScreen({ sessionId }: { sessionId?: string }) {
   const { repository, snapshot, goBack, navigate, showToast } = useAppContext();
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [showShareModal, setShowShareModal] = useState(false);
   const [gameToDelete, setGameToDelete] = useState<SessionGameRowItem | null>(
     null
   );
@@ -31,10 +33,15 @@ export function SessionDetailsScreen({ sessionId }: { sessionId?: string }) {
     return map;
   }, [snapshot.players]);
 
+  const targetSession = useMemo(
+    () =>
+      sessionId
+        ? snapshot.sessions.find((s) => s.id === sessionId) ?? null
+        : snapshot.activeOrPausedSession,
+    [sessionId, snapshot.sessions, snapshot.activeOrPausedSession]
+  );
+
   const detail = useMemo(() => {
-    const targetSession = sessionId
-      ? snapshot.sessions.find((s) => s.id === sessionId) ?? null
-      : snapshot.activeOrPausedSession;
     if (!targetSession) return null;
 
     return buildSessionDetail(
@@ -46,9 +53,7 @@ export function SessionDetailsScreen({ sessionId }: { sessionId?: string }) {
       nowMs
     );
   }, [
-    sessionId,
-    snapshot.sessions,
-    snapshot.activeOrPausedSession,
+    targetSession,
     snapshot.games,
     snapshot.preferences.sessionRankingSort,
     playersById,
@@ -58,6 +63,11 @@ export function SessionDetailsScreen({ sessionId }: { sessionId?: string }) {
 
   return (
     <div className="flex-1 flex flex-col">
+      <SessionInfographicModal
+        session={showShareModal ? targetSession : null}
+        onDismiss={() => setShowShareModal(false)}
+      />
+
       <ConfirmActionDialog
         open={gameToDelete != null}
         title="Delete game?"
@@ -79,7 +89,19 @@ export function SessionDetailsScreen({ sessionId }: { sessionId?: string }) {
         onDismiss={() => setGameToDelete(null)}
       />
 
-      <TichuTopBar title="Session Details" onBack={goBack} />
+      <TichuTopBar
+        title="Session Details"
+        onBack={goBack}
+        trailingActions={
+          detail && detail.gamesPlayedCount > 0 ? (
+            <TopBarLabeledAction
+              icon={<Share2 className="w-5 h-5" />}
+              label="Share"
+              onClick={() => setShowShareModal(true)}
+            />
+          ) : undefined
+        }
+      />
 
       <main className="flex-1 p-4 sm:p-6 flex justify-center">
         <div className="w-full max-w-[620px] space-y-4">
