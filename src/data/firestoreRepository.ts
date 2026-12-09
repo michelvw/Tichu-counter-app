@@ -34,6 +34,7 @@ import {
   AppPreferences,
   FinalScores,
   Game,
+  InfographicLayoutId,
   Lineup,
   LiveShare,
   LiveShareGameSummary,
@@ -61,6 +62,10 @@ import {
   applyRoundToTwoTeamTotals,
   evaluateThreeTeamWinner,
 } from "../domain/scoringEngine";
+import {
+  SessionInfographicData,
+  SessionRecapShare,
+} from "../domain/sessionInfographicStats";
 import { computePlayerSessionStats } from "../domain/statsCalculator";
 import { formatSessionGameSummary } from "../utils/sessionUiHelpers";
 import { decodeWithPreview, encodeBackup } from "./backupSerializer";
@@ -92,6 +97,9 @@ import {
   sanitizeDocId,
   serverNowField,
   sessionFromSnapshot,
+  sessionRecapFromSnapshot,
+  sessionRecapToCreateMap,
+  sessionRecapToUpdateMap,
   sessionToCreateMap,
   userProfileFromSnapshot,
   userSettingsToCreateMap,
@@ -136,6 +144,20 @@ function newLiveShareToken(): string {
   return `live_${suffix}`;
 }
 
+function newSessionRecapToken(): string {
+  const chars =
+    "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  const bytes = new Uint8Array(18);
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 18; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  let suffix = "";
+  for (let i = 0; i < 18; i++) suffix += chars[bytes[i] % chars.length];
+  return `recap_${suffix}`;
+}
+
 function mapsEqual(a: Record<string, string>, b: Record<string, string>): boolean {
   const keysA = Object.keys(a);
   const keysB = Object.keys(b);
@@ -165,6 +187,7 @@ export class FirestoreTichuRepository implements TichuRepository {
   private sessions: Session[] = [];
   private games: Game[] = [];
   private liveShares: LiveShare[] = [];
+  private sessionRecaps: SessionRecapShare[] = [];
   private streamError: string | null = null;
   private pendingGuestMerge: PendingGuestData | null = null;
   private localThemeOverride: ThemeMode | null = null;
@@ -206,6 +229,10 @@ export class FirestoreTichuRepository implements TichuRepository {
 
   private get liveSharesCol() {
     return collection(db, "liveShares");
+  }
+
+  private get sessionRecapsCol() {
+    return collection(db, "sessionRecaps");
   }
 
   private requireUserId(): string {
@@ -317,6 +344,21 @@ export class FirestoreTichuRepository implements TichuRepository {
         },
         (error) =>
           this.handleStreamFailure(error, OperationType.LIST, "liveShares")
+      )
+    );
+
+    this.unsubs.push(
+      onSnapshot(
+        query(this.sessionRecapsCol, where("ownerUid", "==", uid)),
+        (snap) => {
+          this.sessionRecaps = snap.docs
+            .map((d) => sessionRecapFromSnapshot(d))
+            .filter((r): r is SessionRecapShare => r !== null && !r.revoked)
+            .sort((a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0));
+          this.emit();
+        },
+        (error) =>
+          this.handleStreamFailure(error, OperationType.LIST, "sessionRecaps")
       )
     );
   }
@@ -445,6 +487,7 @@ export class FirestoreTichuRepository implements TichuRepository {
       currentSessionGame,
       activeQuickGame,
       activeLiveShare,
+      sessionRecaps: this.sessionRecaps,
       streamError: this.streamError,
       pendingGuestMerge: this.pendingGuestMerge,
     };
@@ -716,6 +759,80 @@ export class FirestoreTichuRepository implements TichuRepository {
       await updateDoc(doc(this.liveSharesCol, targetId), {
         status: "ended",
         endedAtMs: Date.now(),
+        updatedAt: serverNowField(),
+      });
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async shareSessionRecap(input: {
+    data: SessionInfographicData;
+    layout: InfographicLayoutId;
+    includeAllDetails: boolean;
+  }): Promise<SessionRecapShare> {
+    const uid = this.requireUserId();
+    await this.initialize();
+    let path = "sessionRecaps";
+    try {
+      const existing = this.sessionRecaps.find(
+        (r) => r.sessionId === input.data.sessionId && !r.revoked
+      );
+      if (existing) {
+        path = `sessionRecaps/${existing.id}`;
+        const updated: SessionRecapShare = {
+          id: existing.id,
+          ownerUid: uid,
+          sessionId: input.data.sessionId,
+          revoked: false,
+          defaultLayout: input.layout,
+          defaultIncludeAllDetails: input.includeAllDetails,
+          defaultRankingMetric: input.data.rankingMetric,
+          updatedAtMs: Date.now(),
+          data: input.data,
+        };
+        await updateDoc(
+          doc(this.sessionRecapsCol, existing.id),
+          sessionRecapToUpdateMap(updated)
+        );
+        return updated;
+      }
+
+      const token = newSessionRecapToken();
+      path = `sessionRecaps/${token}`;
+      const created: SessionRecapShare = {
+        id: token,
+        ownerUid: uid,
+        sessionId: input.data.sessionId,
+        revoked: false,
+        defaultLayout: input.layout,
+        defaultIncludeAllDetails: input.includeAllDetails,
+        defaultRankingMetric: input.data.rankingMetric,
+        updatedAtMs: Date.now(),
+        data: input.data,
+      };
+      await setDoc(
+        doc(this.sessionRecapsCol, token),
+        sessionRecapToCreateMap(created)
+      );
+      return created;
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.WRITE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async revokeSessionRecap(recapId: string): Promise<void> {
+    this.requireUserId();
+    const path = `sessionRecaps/${recapId}`;
+    try {
+      await updateDoc(doc(this.sessionRecapsCol, recapId), {
+        revoked: true,
         updatedAt: serverNowField(),
       });
     } catch (error) {

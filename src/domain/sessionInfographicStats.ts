@@ -1,6 +1,7 @@
 import { playerSide } from "./dealerSelector";
 import {
   Game,
+  InfographicLayoutId,
   Player,
   PlayerStats,
   RANKING_METRICS,
@@ -100,6 +101,18 @@ export interface SessionInfographicData {
   progression: InfographicProgressionSeries[];
   pointSources: InfographicPointSources;
   bestPartnership: InfographicPartnership | null;
+}
+
+export interface SessionRecapShare {
+  id: string;
+  ownerUid: string;
+  sessionId: string;
+  revoked: boolean;
+  defaultLayout: InfographicLayoutId;
+  defaultIncludeAllDetails: boolean;
+  defaultRankingMetric: RankingMetricId;
+  updatedAtMs: number | null;
+  data: SessionInfographicData;
 }
 
 function teamPlayerIdsForRound(
@@ -738,5 +751,72 @@ export function buildSessionInfographicData(
     progression,
     pointSources,
     bestPartnership,
+  };
+}
+
+export function buildInfographicPlayerRows(
+  entries: Array<{
+    playerId: string;
+    name: string;
+    avatarUrl: string | null;
+    stats: PlayerStats;
+  }>,
+  rankingMetric: RankingMetricId
+): InfographicPlayerRow[] {
+  const ranked = rankPlayers(
+    entries.map((entry): [Player, PlayerStats] => [
+      {
+        id: entry.playerId,
+        name: entry.name,
+        active: true,
+        createdAt: 0,
+        statsResetAt: null,
+        ownerUid: "",
+        linkedUid: null,
+        linkedLabel: null,
+        groups: [],
+        avatarUrl: entry.avatarUrl,
+      },
+      entry.stats,
+    ]),
+    rankingMetric
+  );
+
+  const avatarsById: Record<string, string | null> = {};
+  for (const e of entries) avatarsById[e.playerId] = e.avatarUrl;
+
+  return ranked.map((entry, idx) => ({
+    rank: idx + 1,
+    playerId: entry.playerId,
+    name: entry.playerName,
+    avatarUrl: avatarsById[entry.playerId] ?? null,
+    stats: entry.stats,
+    sortValue: metricValue(rankingMetric, entry.stats),
+    primaryValue: formatPrimaryMetric(rankingMetric, entry.stats),
+    secondaryText: formatSecondaryMetric(rankingMetric, entry.stats),
+  }));
+}
+
+export function rebuildInfographicDataWithMetric(
+  data: SessionInfographicData,
+  rankingMetric: RankingMetricId
+): SessionInfographicData {
+  if (data.rankingMetric === rankingMetric) return data;
+  const players = buildInfographicPlayerRows(
+    data.players.map((p) => ({
+      playerId: p.playerId,
+      name: p.name,
+      avatarUrl: p.avatarUrl,
+      stats: p.stats,
+    })),
+    rankingMetric
+  );
+  const rankingMetricLabel =
+    RANKING_METRICS.find((m) => m.id === rankingMetric)?.label ?? "Total points";
+  return {
+    ...data,
+    rankingMetric,
+    rankingMetricLabel,
+    players,
   };
 }

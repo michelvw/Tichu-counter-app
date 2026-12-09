@@ -465,3 +465,11 @@ export interface LiveShare {
   sessionGameSummaries?: LiveShareGameSummary[];
 }
 
+export type InfographicLayoutId = "podium" | "momentum" | "bold";
+
+export function parseInfographicLayout(
+  key: string | null | undefined
+): InfographicLayoutId {
+  if (key === "podium" || key === "momentum" || key === "bold") return key;
+  return "podium";
+}

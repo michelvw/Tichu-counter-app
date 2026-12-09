@@ -8,11 +8,16 @@ import {
   clearLiveShareIdFromUrl,
   readLiveShareIdFromUrl,
 } from "./data/liveShareClient";
+import {
+  clearSessionRecapIdFromUrl,
+  readSessionRecapIdFromUrl,
+} from "./data/sessionRecapClient";
 import { AuthScreen } from "./screens/AuthScreen";
 import { LiveViewerScreen } from "./screens/LiveViewerScreen";
 import { PlayerStatsScreen } from "./screens/PlayerStatsScreen";
 import { PlayersScreen } from "./screens/PlayersScreen";
 import { ProfileScreen } from "./screens/ProfileScreen";
+import { RecapViewerScreen } from "./screens/RecapViewerScreen";
 import { RoundScoresScreen } from "./screens/RoundScoresScreen";
 import { ScoreboardScreen } from "./screens/ScoreboardScreen";
 import { SessionDetailsScreen } from "./screens/SessionDetailsScreen";
@@ -34,9 +39,15 @@ function AppContent() {
   const [liveShareId, setLiveShareId] = useState<string | null>(() =>
     readLiveShareIdFromUrl()
   );
+  const [recapShareId, setRecapShareId] = useState<string | null>(() =>
+    readSessionRecapIdFromUrl()
+  );
 
   useEffect(() => {
-    const syncFromUrl = () => setLiveShareId(readLiveShareIdFromUrl());
+    const syncFromUrl = () => {
+      setLiveShareId(readLiveShareIdFromUrl());
+      setRecapShareId(readSessionRecapIdFromUrl());
+    };
     window.addEventListener("popstate", syncFromUrl);
     return () => window.removeEventListener("popstate", syncFromUrl);
   }, []);
@@ -46,9 +57,20 @@ function AppContent() {
     setLiveShareId(null);
   }, []);
 
+  const handleExitRecapViewer = useCallback(() => {
+    clearSessionRecapIdFromUrl();
+    setRecapShareId(null);
+  }, []);
+
   if (liveShareId) {
     return (
       <LiveViewerScreen shareId={liveShareId} onExit={handleExitLiveViewer} />
+    );
+  }
+
+  if (recapShareId) {
+    return (
+      <RecapViewerScreen recapId={recapShareId} onExit={handleExitRecapViewer} />
     );
   }
 

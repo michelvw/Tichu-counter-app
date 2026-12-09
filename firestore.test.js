@@ -724,5 +724,142 @@ test("Linked users can update their own linkedLabel and avatarUrl without modify
   );
 });
 
+test("SessionRecaps allow unauthenticated single-doc get by token while enforcing list isolation, schema, and terminal revocation", async () => {
+  const hostDb = testEnv.authenticatedContext(HOST_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const created = pastDate(20000);
+  const playerIds = ["p_alice", "p_bob", "p_carol", "p_dave"];
+  const validToken = "recap_AbCdEfGh1234567890";
+
+  await assertSucceeds(
+    hostDb.collection("sessions").doc("s_recap").set(makeSession(HOST_UID, playerIds, created))
+  );
+
+  const recapPayload = {
+    ownerUid: HOST_UID,
+    sessionId: "s_recap",
+    revoked: false,
+    defaultLayout: "podium",
+    defaultIncludeAllDetails: false,
+    defaultRankingMetric: "totalPoints",
+    dateText: "Dec 9, 2026",
+    durationText: "1h 15m",
+    gamesPlayedCount: 2,
+    totalRoundsCount: 14,
+    playerCount: 4,
+    playerNamesLine: "Alice · Bob · Carol · Dave",
+    players: [
+      {
+        playerId: "p_alice",
+        name: "Alice",
+        avatarUrl: "preset:dragon",
+        stats: {
+          sessionsAttended: 1,
+          gamesPlayed: 2,
+          gamesWon: 2,
+          gamesLost: 0,
+          winPct: 100,
+          totalPoints: 1050,
+          avgPointsPerGame: 525,
+          bestGameScore: 540,
+          tichuWon: 1,
+          tichuLost: 0,
+          grandTichuWon: 0,
+          grandTichuLost: 0,
+          doubleWins: 1,
+        },
+      },
+    ],
+    progression: [
+      { playerId: "p_alice", name: "Alice", values: [0, 510, 1050] },
+    ],
+    pointSources: {
+      cardPoints: 750,
+      tichuBonusPoints: 100,
+      doubleWinPoints: 200,
+      tichuPenaltyPoints: 0,
+      totalPositivePoints: 1050,
+    },
+    highlights: [
+      {
+        id: "bestGame",
+        label: "Best single game",
+        value: "540 pts",
+        detail: "Alice & Bob · Game 2",
+        tone: "brand",
+      },
+    ],
+    games: [
+      {
+        gameNumber: 1,
+        winnerLabel: "Alice & Bob",
+        scoreText: "510 – 320",
+        roundsCount: 7,
+        teams: [
+          { label: "Alice & Bob", score: 510, isWinner: true, tone: "teamA" },
+          { label: "Carol & Dave", score: 320, isWinner: false, tone: "teamB" },
+        ],
+      },
+    ],
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Short token and unknown session rejected
+  await assertFails(hostDb.collection("sessionRecaps").doc("short").set(recapPayload));
+  await assertFails(
+    hostDb.collection("sessionRecaps").doc(validToken).set({
+      ...recapPayload,
+      sessionId: "nonexistent_session",
+    })
+  );
+
+  // Valid create succeeds
+  await assertSucceeds(hostDb.collection("sessionRecaps").doc(validToken).set(recapPayload));
+
+  // Unauthenticated get succeeds; list and writes fail
+  await assertSucceeds(unauthDb.collection("sessionRecaps").doc(validToken).get());
+  await assertFails(unauthDb.collection("sessionRecaps").get());
+  await assertFails(
+    unauthDb.collection("sessionRecaps").doc(validToken).update({ revoked: true, updatedAt: pastDate(500) })
+  );
+
+  // Stranger cannot list or update
+  await assertFails(strangerDb.collection("sessionRecaps").where("ownerUid", "==", HOST_UID).get());
+  await assertFails(
+    strangerDb.collection("sessionRecaps").doc(validToken).update({
+      defaultLayout: "bold",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Host can list and update display settings / snapshot
+  await assertSucceeds(hostDb.collection("sessionRecaps").where("ownerUid", "==", HOST_UID).get());
+  await assertSucceeds(
+    hostDb.collection("sessionRecaps").doc(validToken).update({
+      defaultLayout: "momentum",
+      defaultIncludeAllDetails: true,
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Host revokes link (terminal state) -> unauthenticated get fails & re-enabling fails
+  await assertSucceeds(
+    hostDb.collection("sessionRecaps").doc(validToken).update({
+      revoked: true,
+      updatedAt: pastDate(200),
+    })
+  );
+  await assertFails(unauthDb.collection("sessionRecaps").doc(validToken).get());
+  await assertFails(
+    hostDb.collection("sessionRecaps").doc(validToken).update({
+      revoked: false,
+      updatedAt: pastDate(100),
+    })
+  );
+});
+
+
 
 

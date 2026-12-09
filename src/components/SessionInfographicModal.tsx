@@ -1,6 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Download, Share2, X } from "lucide-react";
+import {
+  Check,
+  Copy,
+  Download,
+  Link2,
+  LogIn,
+  Share2,
+  StopCircle,
+  X,
+} from "lucide-react";
 import { useAppContext } from "../context/AppContext";
+import { buildSessionRecapUrl } from "../data/sessionRecapClient";
 import {
   Player,
   RANKING_METRICS,
@@ -44,21 +54,65 @@ export function SessionInfographicModal({
   session,
   onDismiss,
 }: SessionInfographicModalProps) {
-  const { snapshot, showToast } = useAppContext();
-  const [layout, setLayout] = useState<InfographicLayoutId>(() => readSavedLayout());
+  const {
+    repository,
+    snapshot,
+    isGuestMode,
+    signInWithGoogle,
+    showToast,
+  } = useAppContext();
+
+  const [layout, setLayout] = useState<InfographicLayoutId>(() =>
+    readSavedLayout()
+  );
   const [includeAllDetails, setIncludeAllDetails] = useState(false);
   const [rankingMetric, setRankingMetric] = useState<RankingMetricId>(
     snapshot.preferences.sessionRankingSort
   );
-  const [isExporting, setIsExporting] = useState(false);
+  const [isExportingPng, setIsExportingPng] = useState(false);
+  const [isSharingLink, setIsSharingLink] = useState(false);
+  const [isRevokingLink, setIsRevokingLink] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [isRenderingPreview, setIsRenderingPreview] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  const activeRecap = useMemo(() => {
+    if (!session) return null;
+    return (
+      snapshot.sessionRecaps.find(
+        (r) => r.sessionId === session.id && !r.revoked
+      ) ?? null
+    );
+  }, [session, snapshot.sessionRecaps]);
+
+  const activeRecapUrl = activeRecap
+    ? buildSessionRecapUrl(activeRecap.id)
+    : "";
+
+  const activeRecapId = activeRecap?.id ?? null;
+  const activeRecapMetric = activeRecap?.defaultRankingMetric;
+  const activeRecapLayout = activeRecap?.defaultLayout;
+  const activeRecapDetails = activeRecap?.defaultIncludeAllDetails;
+
   useEffect(() => {
     if (session) {
-      setRankingMetric(snapshot.preferences.sessionRankingSort);
+      setRankingMetric(
+        activeRecapMetric ?? snapshot.preferences.sessionRankingSort
+      );
+      if (activeRecapId && activeRecapLayout !== undefined && activeRecapDetails !== undefined) {
+        setLayout(activeRecapLayout);
+        setIncludeAllDetails(activeRecapDetails);
+      }
+      setCopiedLink(false);
     }
-  }, [session, snapshot.preferences.sessionRankingSort]);
+  }, [
+    session,
+    activeRecapId,
+    activeRecapMetric,
+    activeRecapLayout,
+    activeRecapDetails,
+    snapshot.preferences.sessionRankingSort,
+  ]);
 
   useEffect(() => {
     if (!session) return;
@@ -95,7 +149,7 @@ export function SessionInfographicModal({
       includeAllDetails,
     })
       .catch(() => {
-        // Preview render errors surface cleanly if user attempts export
+        // Preview render errors surface cleanly if user attempts PNG export
       })
       .finally(() => {
         if (!cancelled) setIsRenderingPreview(false);
@@ -106,6 +160,9 @@ export function SessionInfographicModal({
   }, [infographicData, layout, includeAllDetails]);
 
   if (!session || !infographicData) return null;
+
+  const canShareText =
+    typeof navigator !== "undefined" && typeof navigator.share === "function";
 
   const canShareFiles = (() => {
     if (
@@ -144,9 +201,69 @@ export function SessionInfographicModal({
     saveLayoutPreference(next);
   };
 
-  const handleExport = async (mode: "share" | "download") => {
-    if (isExporting) return;
-    setIsExporting(true);
+  const copyUrlToClipboard = async (url: string) => {
+    await navigator.clipboard.writeText(url);
+    setCopiedLink(true);
+    showToast("Recap link copied to clipboard.");
+    window.setTimeout(() => setCopiedLink(false), 2200);
+  };
+
+  const handleShareLink = async () => {
+    if (isSharingLink || isGuestMode) return;
+    setIsSharingLink(true);
+    try {
+      const saved = await repository.shareSessionRecap({
+        data: infographicData,
+        layout,
+        includeAllDetails,
+      });
+      const url = buildSessionRecapUrl(saved.id);
+      if (canShareText) {
+        try {
+          await navigator.share({
+            title: `Tichu Session Recap — ${infographicData.dateText}`,
+            text: `${infographicData.gamesPlayedCount} game${
+              infographicData.gamesPlayedCount === 1 ? "" : "s"
+            } · ${infographicData.durationText} · ${infographicData.playerNamesLine}`,
+            url,
+          });
+          return;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") {
+            return;
+          }
+        }
+      }
+      await copyUrlToClipboard(url);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Could not create recap link.",
+        true
+      );
+    } finally {
+      setIsSharingLink(false);
+    }
+  };
+
+  const handleRevokeLink = async () => {
+    if (!activeRecap || isRevokingLink) return;
+    setIsRevokingLink(true);
+    try {
+      await repository.revokeSessionRecap(activeRecap.id);
+      showToast("Recap link disabled.");
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Could not disable recap link.",
+        true
+      );
+    } finally {
+      setIsRevokingLink(false);
+    }
+  };
+
+  const handleExportPng = async (mode: "share" | "download") => {
+    if (isExportingPng) return;
+    setIsExportingPng(true);
     try {
       const blob = await renderSessionInfographicPngBlob(infographicData, {
         layout,
@@ -171,7 +288,18 @@ export function SessionInfographicModal({
       }
       showToast("Could not export infographic image.", true);
     } finally {
-      setIsExporting(false);
+      setIsExportingPng(false);
+    }
+  };
+
+  const handleSignIn = async () => {
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Google sign-in failed.",
+        true
+      );
     }
   };
 
@@ -194,7 +322,7 @@ export function SessionInfographicModal({
               id="session-infographic-title"
               className="text-lg font-bold text-ink leading-tight"
             >
-              Share session stats
+              Share session recap
             </h2>
             <p className="text-xs text-ink-muted truncate mt-0.5">
               {infographicData.dateText} · {infographicData.gamesPlayedCount}{" "}
@@ -294,7 +422,7 @@ export function SessionInfographicModal({
         </div>
 
         {/* Live preview */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 bg-bg/70">
+        <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 bg-bg/70 space-y-3">
           <div className="relative rounded-xl overflow-hidden border border-line bg-surface">
             <canvas
               ref={canvasRef}
@@ -309,14 +437,107 @@ export function SessionInfographicModal({
           </div>
         </div>
 
+        {/* Active link / guest info strip */}
+        {isGuestMode ? (
+          <div className="px-4 sm:px-5 py-2.5 border-t border-line bg-surface2/60 flex items-center justify-between gap-3 shrink-0">
+            <p className="text-xs text-ink-muted leading-snug">
+              Sign in with Google to share a crisp interactive web link.
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleSignIn()}
+              className="min-h-9 px-3 rounded-lg bg-brand text-on-brand text-xs font-bold flex items-center gap-1.5 hover:bg-brand-strong cursor-pointer shrink-0"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>Sign in</span>
+            </button>
+          </div>
+        ) : (
+          activeRecap && (
+            <div className="px-4 sm:px-5 py-2.5 border-t border-line bg-surface2/55 space-y-2 shrink-0">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-brand">
+                  Recap link active
+                </span>
+                <button
+                  type="button"
+                  disabled={isRevokingLink}
+                  onClick={() => void handleRevokeLink()}
+                  className="text-xs font-bold text-danger hover:underline flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <StopCircle className="w-3.5 h-3.5" />
+                  <span>{isRevokingLink ? "Disabling..." : "Disable link"}</span>
+                </button>
+              </div>
+              <div className="rounded-xl bg-surface border border-line p-1.5 pl-2.5 flex items-center gap-2">
+                <Link2 className="w-3.5 h-3.5 text-ink-faint shrink-0" />
+                <input
+                  type="text"
+                  readOnly
+                  value={activeRecapUrl}
+                  onFocus={(e) => e.currentTarget.select()}
+                  aria-label="Session recap URL"
+                  className="flex-1 min-w-0 bg-transparent text-xs font-mono text-ink focus:outline-none truncate"
+                />
+                <button
+                  type="button"
+                  onClick={() => void copyUrlToClipboard(activeRecapUrl)}
+                  className="min-h-8 px-2.5 rounded-lg bg-surface2 border border-line text-xs font-bold text-ink flex items-center gap-1 hover:bg-surface3 cursor-pointer shrink-0"
+                >
+                  {copiedLink ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-brand" />
+                      <span className="text-brand">Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          )
+        )}
+
         {/* Footer CTAs */}
-        <div className="px-4 sm:px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-line bg-surface flex items-center gap-2.5 shrink-0">
-          {canShareFiles ? (
+        <div className="px-4 sm:px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-line bg-surface flex items-center gap-2 shrink-0">
+          {!isGuestMode ? (
             <>
               <button
                 type="button"
-                disabled={isExporting}
-                onClick={() => void handleExport("download")}
+                disabled={isExportingPng}
+                onClick={() =>
+                  void handleExportPng(canShareFiles ? "share" : "download")
+                }
+                className="min-h-12 px-3.5 rounded-xl border border-line-strong text-xs sm:text-sm font-bold text-ink flex items-center justify-center gap-1.5 hover:bg-surface2 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Download className="w-4 h-4" />
+                <span>{isExportingPng ? "PNG..." : "Save PNG"}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isSharingLink}
+                onClick={() => void handleShareLink()}
+                className="flex-1 min-h-12 px-4 rounded-xl bg-brand text-on-brand text-sm font-bold flex items-center justify-center gap-2 hover:bg-brand-strong cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <Share2 className="w-4 h-4" />
+                <span>
+                  {isSharingLink
+                    ? "Preparing link..."
+                    : activeRecap
+                      ? "Share recap link"
+                      : "Create & share link"}
+                </span>
+              </button>
+            </>
+          ) : canShareFiles ? (
+            <>
+              <button
+                type="button"
+                disabled={isExportingPng}
+                onClick={() => void handleExportPng("download")}
                 className="min-h-12 px-4 rounded-xl border border-line-strong text-sm font-bold text-ink flex items-center justify-center gap-2 hover:bg-surface2 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <Download className="w-4 h-4" />
@@ -324,23 +545,23 @@ export function SessionInfographicModal({
               </button>
               <button
                 type="button"
-                disabled={isExporting}
-                onClick={() => void handleExport("share")}
+                disabled={isExportingPng}
+                onClick={() => void handleExportPng("share")}
                 className="flex-1 min-h-12 px-4 rounded-xl bg-brand text-on-brand text-sm font-bold flex items-center justify-center gap-2 hover:bg-brand-strong cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
                 <Share2 className="w-4 h-4" />
-                <span>{isExporting ? "Preparing..." : "Share infographic"}</span>
+                <span>{isExportingPng ? "Preparing..." : "Share PNG"}</span>
               </button>
             </>
           ) : (
             <button
               type="button"
-              disabled={isExporting}
-              onClick={() => void handleExport("download")}
+              disabled={isExportingPng}
+              onClick={() => void handleExportPng("download")}
               className="flex-1 min-h-12 px-4 rounded-xl bg-brand text-on-brand text-sm font-bold flex items-center justify-center gap-2 hover:bg-brand-strong cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               <Download className="w-4 h-4" />
-              <span>{isExporting ? "Preparing..." : "Download PNG"}</span>
+              <span>{isExportingPng ? "Preparing..." : "Download PNG"}</span>
             </button>
           )}
         </div>

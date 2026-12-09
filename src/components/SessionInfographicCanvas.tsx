@@ -7,10 +7,14 @@ import {
   InfographicPointSources,
   SessionInfographicData,
 } from "../domain/sessionInfographicStats";
-import { AvatarPresetId, normalizeProfileAvatar } from "../domain/models";
+import {
+  AvatarPresetId,
+  InfographicLayoutId,
+  normalizeProfileAvatar,
+} from "../domain/models";
 import { extractInitials } from "./UserAvatar";
 
-export type InfographicLayoutId = "podium" | "momentum" | "bold";
+export type { InfographicLayoutId };
 
 export const INFOGRAPHIC_LAYOUT_OPTIONS: {
   id: InfographicLayoutId;

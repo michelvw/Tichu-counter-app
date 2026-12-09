@@ -184,6 +184,7 @@ export class LocalTichuRepository implements TichuRepository {
       currentSessionGame,
       activeQuickGame,
       activeLiveShare: null,
+      sessionRecaps: [],
       streamError: this.streamError,
       pendingGuestMerge: null,
     };
@@ -220,6 +221,16 @@ export class LocalTichuRepository implements TichuRepository {
   }
 
   async stopLiveShare(): Promise<void> {
+    // No-op in local guest mode
+  }
+
+  // ---- Session Recap Sharing ----
+
+  async shareSessionRecap(): Promise<never> {
+    throw new Error("Sign in with Google to share a session recap link.");
+  }
+
+  async revokeSessionRecap(): Promise<void> {
     // No-op in local guest mode
   }
 

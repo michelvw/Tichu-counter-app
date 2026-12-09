@@ -2,6 +2,7 @@ import {
   AppPreferences,
   FinalScores,
   Game,
+  InfographicLayoutId,
   Lineup,
   LiveShare,
   PendingGuestData,
@@ -14,6 +15,10 @@ import {
   ThemeMode,
   UserProfile,
 } from "../domain/models";
+import {
+  SessionInfographicData,
+  SessionRecapShare,
+} from "../domain/sessionInfographicStats";
 import { DecodedBackup } from "./pwaMigrationImporter";
 
 export interface TichuRepoSnapshot {
@@ -26,6 +31,7 @@ export interface TichuRepoSnapshot {
   currentSessionGame: Game | null;
   activeQuickGame: Game | null;
   activeLiveShare: LiveShare | null;
+  sessionRecaps: SessionRecapShare[];
   streamError: string | null;
   pendingGuestMerge: PendingGuestData | null;
 }
@@ -48,6 +54,14 @@ export interface TichuRepository {
   // Live link sharing
   startLiveShare(): Promise<LiveShare>;
   stopLiveShare(shareId?: string): Promise<void>;
+
+  // Session recap link sharing
+  shareSessionRecap(input: {
+    data: SessionInfographicData;
+    layout: InfographicLayoutId;
+    includeAllDetails: boolean;
+  }): Promise<SessionRecapShare>;
+  revokeSessionRecap(recapId: string): Promise<void>;
 
   // Players & account linking
   addPlayer(rawName: StringOrError, groups?: string[]): Promise<Player>;

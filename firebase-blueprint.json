@@ -247,6 +247,57 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SessionRecap": {
+      "title": "SessionRecap",
+      "description": "Public read-only snapshot of a session's infographic statistics, highlights, progression, and game summaries readable by anyone with the unguessable recap token URL.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "description": "Firebase Auth UID of the user sharing the session recap." },
+        "sessionId": { "type": "string", "description": "Session document ID represented by this recap." },
+        "revoked": { "type": "boolean", "description": "Terminal flag disabling public access when true." },
+        "defaultLayout": { "type": "string", "enum": ["podium", "momentum", "bold"] },
+        "defaultIncludeAllDetails": { "type": "boolean" },
+        "defaultRankingMetric": {
+          "type": "string",
+          "enum": ["totalPoints", "bestGameScore", "winRate", "averagePoints", "doubleWins", "grandTichuNet", "tichuNet"]
+        },
+        "dateText": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "durationText": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "gamesPlayedCount": { "type": "integer" },
+        "totalRoundsCount": { "type": "integer" },
+        "playerCount": { "type": "integer" },
+        "playerNamesLine": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "players": { "type": "array", "description": "Session players, optional avatars, and PlayerStats entries (1-10)." },
+        "progression": { "type": "array", "description": "Cumulative game-by-game points progression per player (max 10)." },
+        "pointSources": { "type": "object", "description": "Aggregate breakdown of card points, Tichu bonuses/penalties, and double wins." },
+        "bestPartnership": { "type": "object", "description": "Optional top 2-player pairing stats." },
+        "highlights": { "type": "array", "description": "Computed session highlights (up to 6)." },
+        "games": { "type": "array", "description": "Per-game team scores and winners (max 200)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "ownerUid",
+        "sessionId",
+        "revoked",
+        "defaultLayout",
+        "defaultIncludeAllDetails",
+        "defaultRankingMetric",
+        "dateText",
+        "durationText",
+        "gamesPlayedCount",
+        "totalRoundsCount",
+        "playerCount",
+        "playerNamesLine",
+        "players",
+        "progression",
+        "pointSources",
+        "highlights",
+        "games",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -273,6 +324,10 @@
     "/liveShares/{shareId}": {
       "schema": { "$ref": "#/entities/LiveShare" },
       "description": "Public read-only live scoreboard shares keyed by unguessable share token."
+    },
+    "/sessionRecaps/{recapId}": {
+      "schema": { "$ref": "#/entities/SessionRecap" },
+      "description": "Public read-only interactive session recap shares keyed by unguessable token."
     }
   }
 }
