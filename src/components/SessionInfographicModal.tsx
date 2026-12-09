@@ -9,9 +9,31 @@ import {
 } from "../domain/models";
 import { buildSessionInfographicData } from "../domain/sessionInfographicStats";
 import {
+  INFOGRAPHIC_LAYOUT_OPTIONS,
+  InfographicLayoutId,
   renderSessionInfographicPngBlob,
   renderSessionInfographicToCanvas,
 } from "./SessionInfographicCanvas";
+
+const LAYOUT_STORAGE_KEY = "tichu_infographic_layout_v1";
+
+function readSavedLayout(): InfographicLayoutId {
+  try {
+    const val = window.localStorage.getItem(LAYOUT_STORAGE_KEY);
+    if (val === "podium" || val === "momentum" || val === "bold") return val;
+  } catch {
+    // Ignore storage errors
+  }
+  return "podium";
+}
+
+function saveLayoutPreference(layout: InfographicLayoutId): void {
+  try {
+    window.localStorage.setItem(LAYOUT_STORAGE_KEY, layout);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 interface SessionInfographicModalProps {
   session: Session | null;
@@ -23,6 +45,7 @@ export function SessionInfographicModal({
   onDismiss,
 }: SessionInfographicModalProps) {
   const { snapshot, showToast } = useAppContext();
+  const [layout, setLayout] = useState<InfographicLayoutId>(() => readSavedLayout());
   const [includeAllDetails, setIncludeAllDetails] = useState(false);
   const [rankingMetric, setRankingMetric] = useState<RankingMetricId>(
     snapshot.preferences.sessionRankingSort
@@ -68,6 +91,7 @@ export function SessionInfographicModal({
     let cancelled = false;
     setIsRenderingPreview(true);
     void renderSessionInfographicToCanvas(canvas, infographicData, {
+      layout,
       includeAllDetails,
     })
       .catch(() => {
@@ -79,7 +103,7 @@ export function SessionInfographicModal({
     return () => {
       cancelled = true;
     };
-  }, [infographicData, includeAllDetails]);
+  }, [infographicData, layout, includeAllDetails]);
 
   if (!session || !infographicData) return null;
 
@@ -101,8 +125,8 @@ export function SessionInfographicModal({
     }
   })();
 
-  const fileSlug = includeAllDetails ? "tichu-session-report" : "tichu-session-recap";
-  const fileName = `${fileSlug}.png`;
+  const detailSlug = includeAllDetails ? "report" : "recap";
+  const fileName = `tichu-session-${layout}-${detailSlug}.png`;
 
   const triggerDownload = (blob: Blob) => {
     const url = URL.createObjectURL(blob);
@@ -115,11 +139,17 @@ export function SessionInfographicModal({
     URL.revokeObjectURL(url);
   };
 
+  const handleSelectLayout = (next: InfographicLayoutId) => {
+    setLayout(next);
+    saveLayoutPreference(next);
+  };
+
   const handleExport = async (mode: "share" | "download") => {
     if (isExporting) return;
     setIsExporting(true);
     try {
       const blob = await renderSessionInfographicPngBlob(infographicData, {
+        layout,
         includeAllDetails,
       });
       if (mode === "share" && canShareFiles) {
@@ -154,11 +184,11 @@ export function SessionInfographicModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="session-infographic-title"
-        className="w-full sm:max-w-lg max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-surface border border-line shadow-xl overflow-hidden"
+        className="w-full sm:max-w-lg max-h-[94dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-surface border border-line shadow-xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-4 sm:px-5 pt-4 pb-3 border-b border-line flex items-center justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-5 pt-3.5 pb-2.5 border-b border-line flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <h2
               id="session-infographic-title"
@@ -183,13 +213,40 @@ export function SessionInfographicModal({
 
         {/* Options bar */}
         <div className="px-4 sm:px-5 py-3 border-b border-line bg-surface2/55 space-y-2.5 shrink-0">
+          {/* Layout segmented picker */}
+          <div
+            role="radiogroup"
+            aria-label="Infographic layout"
+            className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-surface3/70 border border-line"
+          >
+            {INFOGRAPHIC_LAYOUT_OPTIONS.map((opt) => {
+              const active = layout === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => handleSelectLayout(opt.id)}
+                  className={`min-h-10 px-2 rounded-lg text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                    active
+                      ? "bg-surface text-brand shadow-sm border border-line"
+                      : "text-ink-muted hover:text-ink"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="text-sm font-semibold text-ink">
                 Include all details
               </div>
               <div className="text-xs text-ink-muted">
-                Add Tichu breakdown and game-by-game results
+                Tichu call bars & game-by-game results
               </div>
             </div>
             <button
@@ -199,7 +256,9 @@ export function SessionInfographicModal({
               aria-label="Include all details"
               onClick={() => setIncludeAllDetails((v) => !v)}
               className={`relative w-12 h-7 rounded-full transition-colors cursor-pointer shrink-0 ${
-                includeAllDetails ? "bg-brand" : "bg-surface3 border border-line-strong"
+                includeAllDetails
+                  ? "bg-brand"
+                  : "bg-surface3 border border-line-strong"
               }`}
             >
               <span
@@ -210,7 +269,7 @@ export function SessionInfographicModal({
             </button>
           </div>
 
-          <div className="flex items-center justify-between gap-3 pt-0.5">
+          <div className="flex items-center justify-between gap-3">
             <label
               htmlFor="infographic-rank-metric"
               className="text-xs font-semibold text-ink-muted whitespace-nowrap"

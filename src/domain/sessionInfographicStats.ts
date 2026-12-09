@@ -13,6 +13,7 @@ import {
   computePlayerSessionStats,
   computeSessionDurationMs,
   formatDuration,
+  metricValue,
   rankPlayers,
 } from "./statsCalculator";
 import { resolvePlayerName } from "../utils/sessionUiHelpers";
@@ -38,6 +39,7 @@ export interface InfographicPlayerRow {
   name: string;
   avatarUrl: string | null;
   stats: PlayerStats;
+  sortValue: number | null;
   primaryValue: string;
   secondaryText: string;
 }
@@ -47,6 +49,12 @@ export interface InfographicGameRow {
   winnerLabel: string;
   scoreText: string;
   roundsCount: number;
+}
+
+export interface InfographicProgressionSeries {
+  playerId: string;
+  name: string;
+  values: number[]; // length = gamesPlayedCount + 1 (starts at 0)
 }
 
 export interface SessionInfographicData {
@@ -63,6 +71,7 @@ export interface SessionInfographicData {
   compactHighlights: InfographicHighlight[];
   allHighlights: InfographicHighlight[];
   games: InfographicGameRow[];
+  progression: InfographicProgressionSeries[];
 }
 
 function teamPlayerIdsForRound(
@@ -205,9 +214,38 @@ export function buildSessionInfographicData(
     name: entry.playerName,
     avatarUrl: playersById[entry.playerId]?.avatarUrl ?? null,
     stats: entry.stats,
+    sortValue: metricValue(rankingMetric, entry.stats),
     primaryValue: formatPrimaryMetric(rankingMetric, entry.stats),
     secondaryText: formatSecondaryMetric(rankingMetric, entry.stats),
   }));
+
+  // Cumulative session points progression across finishedGames (in standings order)
+  const progression: InfographicProgressionSeries[] = players.map((pRow) => {
+    const resetAt = playersById[pRow.playerId]?.statsResetAt ?? 0;
+    const values = [0];
+    let running = 0;
+    for (const g of finishedGames) {
+      const eligible = g.startedAt === 0 || g.startedAt > resetAt;
+      if (eligible) {
+        const side = playerSide(g, pRow.playerId);
+        const pts =
+          side === "A"
+            ? g.finalScores?.teamA ?? 0
+            : side === "B"
+              ? g.finalScores?.teamB ?? 0
+              : side === "C"
+                ? g.finalScores?.teamC ?? 0
+                : 0;
+        running += pts;
+      }
+      values.push(running);
+    }
+    return {
+      playerId: pRow.playerId,
+      name: pRow.name,
+      values,
+    };
+  });
 
   // Game-by-game summary rows
   const gameRows: InfographicGameRow[] = finishedGames.map((g, idx) => {
@@ -472,10 +510,7 @@ export function buildSessionInfographicData(
   // Guarantee at least 4 highlights for compact card when Tichu/DW didn't occur
   if (highlights.length < 4 && players.length > 0) {
     const mostWins = Math.max(...players.map((p) => p.stats.gamesWon));
-    if (
-      mostWins > 0 &&
-      !highlights.some((h) => h.id === "mostWins")
-    ) {
+    if (mostWins > 0 && !highlights.some((h) => h.id === "mostWins")) {
       const leaders = players.filter((p) => p.stats.gamesWon === mostWins);
       highlights.push({
         id: "mostWins",
@@ -487,7 +522,6 @@ export function buildSessionInfographicData(
     }
   }
 
-  // Make sure player highlight consistency: prefer player-attributed highlights even when side != player
   const dateText = new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",
     timeStyle: "short",
@@ -514,8 +548,6 @@ export function buildSessionInfographicData(
     compactHighlights: highlights.slice(0, 4),
     allHighlights: highlights.slice(0, 6),
     games: gameRows,
+    progression,
   };
 }
-
-// Keep unused helper quiet? Actually playerSide may be useful for future checks; remove unused import to keep tsc happy.
-export { playerSide };

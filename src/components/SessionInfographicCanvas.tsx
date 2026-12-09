@@ -1,12 +1,38 @@
 import {
   InfographicHighlight,
   InfographicHighlightTone,
+  InfographicPlayerRow,
   SessionInfographicData,
 } from "../domain/sessionInfographicStats";
 import { AvatarPresetId, normalizeProfileAvatar } from "../domain/models";
 import { extractInitials } from "./UserAvatar";
 
+export type InfographicLayoutId = "podium" | "momentum" | "bold";
+
+export const INFOGRAPHIC_LAYOUT_OPTIONS: {
+  id: InfographicLayoutId;
+  label: string;
+  description: string;
+}[] = [
+  {
+    id: "podium",
+    label: "Podium",
+    description: "Trophy podium & bar comparison",
+  },
+  {
+    id: "momentum",
+    label: "Momentum",
+    description: "Game-by-game points chart",
+  },
+  {
+    id: "bold",
+    label: "Mobile Bold",
+    description: "Large text, single-column mobile layout",
+  },
+];
+
 export interface InfographicRenderOptions {
+  layout: InfographicLayoutId;
   includeAllDetails: boolean;
 }
 
@@ -27,6 +53,7 @@ interface Palette {
   danger: string;
   gold: string;
   goldBg: string;
+  seriesColors: string[];
 }
 
 function readThemePalette(): Palette {
@@ -51,6 +78,9 @@ function readThemePalette(): Palette {
     danger: v("--danger", "#BD4540"),
     gold: isDark ? "#F3C76B" : "#9E6A0E",
     goldBg: isDark ? "rgba(243, 199, 107, 0.16)" : "rgba(181, 122, 16, 0.14)",
+    seriesColors: isDark
+      ? ["#73C59C", "#EFBD6B", "#8BC4D1", "#D3B2E2", "#F39B8F", "#9AA8FF"]
+      : ["#18583F", "#B56A14", "#2E6F88", "#80549A", "#BD4540", "#3F51B5"],
   };
 }
 
@@ -218,7 +248,11 @@ function drawPresetGlyph(
       break;
     }
     case "mahjong": {
-      ctx.stroke(new Path2D("M8 3.5h8a2.5 2.5 0 0 1 2.5 2.5v12a2.5 2.5 0 0 1-2.5 2.5H8A2.5 2.5 0 0 1 5.5 18V6A2.5 2.5 0 0 1 8 3.5Z"));
+      ctx.stroke(
+        new Path2D(
+          "M8 3.5h8a2.5 2.5 0 0 1 2.5 2.5v12a2.5 2.5 0 0 1-2.5 2.5H8A2.5 2.5 0 0 1 5.5 18V6A2.5 2.5 0 0 1 8 3.5Z"
+        )
+      );
       ctx.beginPath();
       ctx.arc(12, 12, 3, 0, Math.PI * 2);
       ctx.stroke();
@@ -238,12 +272,20 @@ function drawPresetGlyph(
       break;
     }
     case "seal": {
-      ctx.stroke(new Path2D("M7.5 4.5h9a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-9a3 3 0 0 1-3-3v-9a3 3 0 0 1 3-3Z"));
+      ctx.stroke(
+        new Path2D(
+          "M7.5 4.5h9a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-9a3 3 0 0 1-3-3v-9a3 3 0 0 1 3-3Z"
+        )
+      );
       ctx.stroke(new Path2D("M8.5 9h7M12 9v6.5M9 15.5h6M9 12.2h6"));
       break;
     }
     case "bamboo": {
-      ctx.stroke(new Path2D("M9 4.5v15M15 4.5v15M7.5 9.5h3M13.5 9.5h3M7.5 14.5h3M13.5 14.5h3"));
+      ctx.stroke(
+        new Path2D(
+          "M9 4.5v15M15 4.5v15M7.5 9.5h3M13.5 9.5h3M7.5 14.5h3M13.5 14.5h3"
+        )
+      );
       ctx.stroke(
         new Path2D(
           "M9 8c-2.2-.8-3.4-2.2-3.5-3.5 1.8.2 3 1.2 3.5 3.5Zm6 5c2.2-.8 3.4-2.2 3.5-3.5-1.8.2-3 1.2-3.5 3.5Z"
@@ -263,7 +305,8 @@ function drawPlayerAvatar(
   cx: number,
   cy: number,
   radius: number,
-  palette: Palette
+  palette: Palette,
+  ringColor?: string
 ) {
   if (loadedImage) {
     ctx.save();
@@ -275,18 +318,15 @@ function drawPlayerAvatar(
     const boxSize = radius * 2;
     let drawW = boxSize;
     let drawH = boxSize;
-    if (imgRatio > 1) {
-      drawW = boxSize * imgRatio;
-    } else if (imgRatio < 1) {
-      drawH = boxSize / imgRatio;
-    }
+    if (imgRatio > 1) drawW = boxSize * imgRatio;
+    else if (imgRatio < 1) drawH = boxSize / imgRatio;
     ctx.drawImage(loadedImage, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
     ctx.restore();
 
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-    ctx.strokeStyle = palette.border;
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = ringColor ?? palette.border;
+    ctx.lineWidth = ringColor ? 3 : 1.5;
     ctx.stroke();
     return;
   }
@@ -301,6 +341,13 @@ function drawPlayerAvatar(
       ctx.fillStyle = bgColor;
       ctx.fill();
       drawPresetGlyph(ctx, presetId, cx, cy, radius * 1.15);
+      if (ringColor) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius + 1.5, 0, Math.PI * 2);
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+      }
       return;
     }
   }
@@ -309,6 +356,11 @@ function drawPlayerAvatar(
   ctx.arc(cx, cy, radius, 0, Math.PI * 2);
   ctx.fillStyle = hexToRgba(palette.brand, 0.14);
   ctx.fill();
+  if (ringColor) {
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+  }
 
   ctx.fillStyle = palette.brand;
   ctx.font = `800 ${Math.round(radius * 0.78)}px "Plus Jakarta Sans", system-ui, sans-serif`;
@@ -320,28 +372,28 @@ function drawPlayerAvatar(
 function drawHighlightGlyph(
   ctx: CanvasRenderingContext2D,
   id: string,
-  x: number,
-  y: number,
+  cx: number,
+  cy: number,
   color: string
 ) {
   ctx.save();
-  ctx.translate(x, y);
+  ctx.translate(cx - 11, cy - 11);
+  ctx.scale(22 / 24, 22 / 24);
   ctx.strokeStyle = color;
   ctx.fillStyle = color;
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 2.1;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
 
   if (id === "bestGame" || id === "mostWins") {
-    // Trophy
     ctx.stroke(new Path2D("M6 4h12v5a6 6 0 0 1-12 0V4Z"));
-    ctx.stroke(new Path2D("M6 6H4a2 2 0 0 0 0 4h2M18 6h2a2 2 0 0 1 0 4h-2M12 15v4M8 19h8"));
+    ctx.stroke(
+      new Path2D("M6 6H4a2 2 0 0 0 0 4h2M18 6h2a2 2 0 0 1 0 4h-2M12 15v4M8 19h8")
+    );
   } else if (id === "biggestRound" || id === "comeback") {
-    // Trend bolt / surge
     ctx.stroke(new Path2D("M3 17l6-6 4 4 8-8"));
     ctx.stroke(new Path2D("M17 7h4v4"));
   } else if (id === "tichuSniper") {
-    // Target
     ctx.beginPath();
     ctx.arc(12, 12, 8.5, 0, Math.PI * 2);
     ctx.stroke();
@@ -352,13 +404,1320 @@ function drawHighlightGlyph(
     ctx.arc(12, 12, 1.5, 0, Math.PI * 2);
     ctx.fill();
   } else if (id === "doubleWinAce") {
-    // Double chevron arrow ⇉
     ctx.stroke(new Path2D("M5 7l5 5-5 5M12 7l5 5-5 5"));
   } else {
-    // Scale / close finish
-    ctx.stroke(new Path2D("M12 4v16M7 8h10M5 14l2-6 2 6a2.2 2.2 0 0 1-4 0ZM15 14l2-6 2 6a2.2 2.2 0 0 1-4 0Z"));
+    ctx.stroke(
+      new Path2D(
+        "M12 4v16M7 8h10M5 14l2-6 2 6a2.2 2.2 0 0 1-4 0ZM15 14l2-6 2 6a2.2 2.2 0 0 1-4 0Z"
+      )
+    );
   }
   ctx.restore();
+}
+
+function drawCrown(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  color: string
+) {
+  ctx.save();
+  ctx.translate(cx - 12, cy - 10);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(2, 16);
+  ctx.lineTo(0, 5);
+  ctx.lineTo(7, 10);
+  ctx.lineTo(12, 1);
+  ctx.lineTo(17, 10);
+  ctx.lineTo(24, 5);
+  ctx.lineTo(22, 16);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillRect(2, 18, 20, 2.5);
+  ctx.restore();
+}
+
+function drawWinRateRing(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  winPct: number,
+  color: string,
+  palette: Palette
+) {
+  const lineW = Math.max(4, Math.round(radius * 0.22));
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.strokeStyle = palette.surface2;
+  ctx.lineWidth = lineW;
+  ctx.stroke();
+
+  const frac = Math.max(0, Math.min(1, winPct / 100));
+  if (frac > 0) {
+    ctx.beginPath();
+    ctx.arc(
+      cx,
+      cy,
+      radius,
+      -Math.PI / 2,
+      -Math.PI / 2 + frac * Math.PI * 2
+    );
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineW;
+    ctx.lineCap = "round";
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = palette.text;
+  ctx.font = `800 ${Math.round(radius * 0.56)}px "JetBrains Mono", monospace`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(`${Math.round(winPct)}%`, cx, cy + 1);
+}
+
+function computeBarFraction(
+  player: InfographicPlayerRow,
+  allPlayers: InfographicPlayerRow[]
+): number {
+  const vals = allPlayers
+    .map((p) => p.sortValue)
+    .filter((v): v is number => v != null);
+  if (vals.length === 0 || player.sortValue == null) return 0;
+  const minVal = Math.min(0, ...vals);
+  const maxVal = Math.max(...vals);
+  const span = maxVal - minVal;
+  if (span <= 0) return player.sortValue > 0 ? 1 : 0.2;
+  return Math.max(0.08, Math.min(1, (player.sortValue - minVal) / span));
+}
+
+function drawHeader(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  padX: number,
+  contentW: number,
+  headerH: number,
+  title: string,
+  data: SessionInfographicData,
+  palette: Palette
+) {
+  ctx.save();
+  ctx.fillStyle = palette.navBg;
+  ctx.fillRect(0, 0, W, headerH);
+
+  // Subtle decorative card shapes
+  ctx.save();
+  ctx.translate(W - 122, 16);
+  ctx.rotate(0.14);
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.11)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(0, 0, 88, 122, 12);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(W - 95, 26);
+  ctx.rotate(0.24);
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.07)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(0, 0, 88, 122, 12);
+  ctx.stroke();
+  ctx.restore();
+
+  // Brand dragon mark + wordmark
+  ctx.save();
+  ctx.translate(padX, 24);
+  ctx.scale(0.24, 0.24);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+  ctx.fill(new Path2D(DRAGON_LOGO_PATH), "evenodd");
+  ctx.restore();
+
+  ctx.fillStyle = "rgba(255, 255, 255, 0.86)";
+  ctx.font = '700 16px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  ctx.fillText("Tichu Counter", padX + 38, 37);
+
+  // Headline
+  ctx.fillStyle = "#FFFFFF";
+  ctx.font = '800 32px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textBaseline = "top";
+  ctx.fillText(title, padX, 60);
+
+  // Clean unboxed metadata
+  const metaText = `${data.dateText}  ·  ${data.durationText}  ·  ${
+    data.gamesPlayedCount
+  } game${data.gamesPlayedCount === 1 ? "" : "s"}  ·  ${
+    data.totalRoundsCount
+  } round${data.totalRoundsCount === 1 ? "" : "s"}`;
+  ctx.fillStyle = "rgba(255, 255, 255, 0.86)";
+  ctx.font = '600 15px "Plus Jakarta Sans", system-ui, sans-serif';
+  const metaLines = wrapLines(ctx, metaText, contentW - 36, 2);
+  metaLines.forEach((line, i) => {
+    ctx.fillText(line, padX, 106 + i * 20);
+  });
+  ctx.restore();
+}
+
+function drawSectionHeader(
+  ctx: CanvasRenderingContext2D,
+  padX: number,
+  W: number,
+  y: number,
+  title: string,
+  palette: Palette,
+  rightNote?: string
+): number {
+  ctx.fillStyle = palette.text;
+  ctx.font = '800 20px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillText(title, padX, y);
+
+  if (rightNote) {
+    ctx.fillStyle = palette.textMuted;
+    ctx.font = '600 14px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textAlign = "right";
+    ctx.fillText(rightNote, W - padX, y + 3);
+  }
+  return y + 32;
+}
+
+function drawHighlightsSection(
+  ctx: CanvasRenderingContext2D,
+  padX: number,
+  contentW: number,
+  W: number,
+  y: number,
+  highlights: InfographicHighlight[],
+  singleColumn: boolean,
+  palette: Palette
+): number {
+  if (highlights.length === 0) return y;
+  y = drawSectionHeader(ctx, padX, W, y, "Session Highlights", palette);
+
+  const gap = 14;
+  if (singleColumn) {
+    const cardH = 104;
+    highlights.forEach((hl, idx) => {
+      const cardY = y + idx * (cardH + gap);
+      const accent = toneColor(hl.tone, palette);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(padX, cardY, contentW, cardH, 18);
+      ctx.fillStyle = palette.surface;
+      ctx.fill();
+      ctx.strokeStyle = palette.border;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Icon badge left
+      ctx.beginPath();
+      ctx.arc(padX + 38, cardY + cardH / 2, 22, 0, Math.PI * 2);
+      ctx.fillStyle = hexToRgba(accent, 0.13);
+      ctx.fill();
+      drawHighlightGlyph(ctx, hl.id, padX + 38, cardY + cardH / 2, accent);
+
+      // Right-aligned hero value
+      ctx.font = '800 28px "JetBrains Mono", monospace';
+      const valW = ctx.measureText(hl.value).width;
+      ctx.fillStyle = accent;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(hl.value, padX + contentW - 22, cardY + cardH / 2);
+
+      // Label + detail left
+      const textLeft = padX + 76;
+      const textMaxW = Math.max(160, contentW - 76 - valW - 42);
+      ctx.fillStyle = palette.text;
+      ctx.font = '700 17px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.textAlign = "left";
+      ctx.textBaseline = "bottom";
+      ctx.fillText(
+        truncateText(ctx, hl.label, textMaxW),
+        textLeft,
+        cardY + cardH / 2 - 4
+      );
+
+      ctx.fillStyle = palette.textMuted;
+      ctx.font = '600 15px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.textBaseline = "top";
+      const dLines = wrapLines(ctx, hl.detail, textMaxW, 2);
+      dLines.forEach((line, lIdx) => {
+        ctx.fillText(line, textLeft, cardY + cardH / 2 + 2 + lIdx * 18);
+      });
+      ctx.restore();
+    });
+    return y + highlights.length * cardH + (highlights.length - 1) * gap + 26;
+  }
+
+  const colW = (contentW - gap) / 2;
+  const cardH = 138;
+  const rows = Math.ceil(highlights.length / 2);
+
+  highlights.forEach((hl, idx) => {
+    const col = idx % 2;
+    const row = Math.floor(idx / 2);
+    const isLastOdd =
+      highlights.length % 2 === 1 && idx === highlights.length - 1;
+    const cardX = padX + col * (colW + gap);
+    const cardY = y + row * (cardH + gap);
+    const cardW = isLastOdd ? contentW : colW;
+    const accent = toneColor(hl.tone, palette);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(cardX, cardY, cardW, cardH, 18);
+    ctx.fillStyle = palette.surface;
+    ctx.fill();
+    ctx.strokeStyle = palette.border;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cardX + cardW - 28, cardY + 28, 16, 0, Math.PI * 2);
+    ctx.fillStyle = hexToRgba(accent, 0.13);
+    ctx.fill();
+    drawHighlightGlyph(ctx, hl.id, cardX + cardW - 28, cardY + 28, accent);
+
+    ctx.fillStyle = palette.textMuted;
+    ctx.font = '700 15px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText(
+      truncateText(ctx, hl.label, cardW - 72),
+      cardX + 18,
+      cardY + 18
+    );
+
+    ctx.fillStyle = accent;
+    ctx.font = '800 26px "JetBrains Mono", monospace';
+    ctx.fillText(
+      truncateText(ctx, hl.value, cardW - 72),
+      cardX + 18,
+      cardY + 44
+    );
+
+    ctx.fillStyle = palette.textMuted;
+    ctx.font = '600 14px "Plus Jakarta Sans", system-ui, sans-serif';
+    const dLines = wrapLines(ctx, hl.detail, cardW - 36, 2);
+    dLines.forEach((line, lIdx) => {
+      ctx.fillText(line, cardX + 18, cardY + 86 + lIdx * 18);
+    });
+    ctx.restore();
+  });
+
+  return y + rows * cardH + Math.max(0, rows - 1) * gap + 26;
+}
+
+function drawTichuBreakdownCards(
+  ctx: CanvasRenderingContext2D,
+  padX: number,
+  contentW: number,
+  W: number,
+  y: number,
+  players: InfographicPlayerRow[],
+  avatarImages: Record<string, HTMLImageElement>,
+  palette: Palette
+): number {
+  if (players.length === 0) return y;
+  y = drawSectionHeader(
+    ctx,
+    padX,
+    W,
+    y,
+    "Calls & Efficiency",
+    palette,
+    "Green = won · Coral = lost"
+  );
+
+  const rowH = 82;
+  const cardH = players.length * rowH;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(padX, y, contentW, cardH, 20);
+  ctx.fillStyle = palette.surface;
+  ctx.fill();
+  ctx.strokeStyle = palette.border;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  players.forEach((p, idx) => {
+    const top = y + idx * rowH;
+    if (idx > 0) {
+      ctx.beginPath();
+      ctx.moveTo(padX + 18, top);
+      ctx.lineTo(padX + contentW - 18, top);
+      ctx.strokeStyle = palette.border;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    drawPlayerAvatar(
+      ctx,
+      p.name,
+      p.avatarUrl,
+      avatarImages[p.playerId],
+      padX + 36,
+      top + 28,
+      16,
+      palette
+    );
+
+    // Top row: Name left + Avg & Double Win right
+    ctx.fillStyle = palette.text;
+    ctx.font = '700 17px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    const rightSummary = [
+      p.stats.gamesPlayed > 0 ? `${p.stats.avgPointsPerGame} avg` : "—",
+      p.stats.doubleWins > 0 ? `⇉ ${p.stats.doubleWins}×` : null,
+    ]
+      .filter(Boolean)
+      .join("  ·  ");
+
+    ctx.font = '700 15px "JetBrains Mono", monospace';
+    const rightW = ctx.measureText(rightSummary).width;
+    ctx.fillStyle = palette.textMuted;
+    ctx.textAlign = "right";
+    ctx.fillText(rightSummary, padX + contentW - 18, top + 28);
+
+    ctx.fillStyle = palette.text;
+    ctx.font = '700 17px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textAlign = "left";
+    ctx.fillText(
+      truncateText(ctx, p.name, contentW - 96 - rightW),
+      padX + 62,
+      top + 28
+    );
+
+    // Bottom row: Visual Tichu call bar + GT / T labels
+    const wonCalls = p.stats.grandTichuWon + p.stats.tichuWon;
+    const lostCalls = p.stats.grandTichuLost + p.stats.tichuLost;
+    const totalCalls = wonCalls + lostCalls;
+
+    const barX = padX + 62;
+    const barY = top + 53;
+    const barW = 210;
+    const barH = 10;
+
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, barW, barH, 5);
+    ctx.fillStyle = palette.surface2;
+    ctx.fill();
+
+    if (totalCalls > 0) {
+      const wonW = (wonCalls / totalCalls) * barW;
+      const lostW = (lostCalls / totalCalls) * barW;
+      if (wonW > 0) {
+        ctx.beginPath();
+        ctx.roundRect(
+          barX,
+          barY,
+          wonW,
+          barH,
+          lostW > 0 ? [5, 0, 0, 5] : 5
+        );
+        ctx.fillStyle = palette.brand;
+        ctx.fill();
+      }
+      if (lostW > 0) {
+        ctx.beginPath();
+        ctx.roundRect(
+          barX + wonW,
+          barY,
+          lostW,
+          barH,
+          wonW > 0 ? [0, 5, 5, 0] : 5
+        );
+        ctx.fillStyle = palette.danger;
+        ctx.fill();
+      }
+    }
+
+    const callLabel =
+      totalCalls === 0
+        ? "No Tichu calls"
+        : `GT ${p.stats.grandTichuWon}W/${p.stats.grandTichuLost}L  ·  T ${p.stats.tichuWon}W/${p.stats.tichuLost}L`;
+    ctx.fillStyle = totalCalls > 0 ? palette.textMuted : palette.textFaint;
+    ctx.font = '600 14px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(callLabel, barX + barW + 14, barY + barH / 2);
+  });
+
+  ctx.restore();
+  return y + cardH + 26;
+}
+
+function drawGamesSection(
+  ctx: CanvasRenderingContext2D,
+  padX: number,
+  contentW: number,
+  W: number,
+  y: number,
+  data: SessionInfographicData,
+  palette: Palette
+): number {
+  if (data.games.length === 0) return y;
+  y = drawSectionHeader(
+    ctx,
+    padX,
+    W,
+    y,
+    "Games Played",
+    palette,
+    `${data.games.length} completed`
+  );
+
+  const rowH = 54;
+  const cardH = data.games.length * rowH;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(padX, y, contentW, cardH, 20);
+  ctx.fillStyle = palette.surface;
+  ctx.fill();
+  ctx.strokeStyle = palette.border;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  data.games.forEach((g, idx) => {
+    const top = y + idx * rowH;
+    const midY = top + rowH / 2;
+    if (idx > 0) {
+      ctx.beginPath();
+      ctx.moveTo(padX + 18, top);
+      ctx.lineTo(padX + contentW - 18, top);
+      ctx.strokeStyle = palette.border;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = palette.brand;
+    ctx.font = '800 15px "JetBrains Mono", monospace';
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(`G${g.gameNumber}`, padX + 18, midY);
+
+    ctx.font = '800 17px "JetBrains Mono", monospace';
+    const scoreW = ctx.measureText(g.scoreText).width;
+    ctx.fillStyle = palette.text;
+    ctx.textAlign = "right";
+    ctx.fillText(g.scoreText, padX + contentW - 18, midY);
+
+    const rdsStr = `${g.roundsCount} rds`;
+    ctx.font = '600 13px "Plus Jakarta Sans", system-ui, sans-serif';
+    const rdsW = ctx.measureText(rdsStr).width;
+    ctx.fillStyle = palette.textFaint;
+    ctx.fillText(rdsStr, padX + contentW - 30 - scoreW, midY);
+
+    const nameLeft = padX + 56;
+    const maxNameW = Math.max(100, padX + contentW - 44 - scoreW - rdsW - nameLeft);
+    ctx.fillStyle = palette.text;
+    ctx.font = '600 15px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textAlign = "left";
+    ctx.fillText(
+      truncateText(ctx, `Won by ${g.winnerLabel}`, maxNameW),
+      nameLeft,
+      midY
+    );
+  });
+
+  ctx.restore();
+  return y + cardH + 26;
+}
+
+function drawFooter(
+  ctx: CanvasRenderingContext2D,
+  padX: number,
+  W: number,
+  y: number,
+  data: SessionInfographicData,
+  palette: Palette
+) {
+  ctx.fillStyle = palette.textFaint;
+  ctx.font = '600 14px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  ctx.fillText(`Tichu Counter  ·  ${data.playerCount} players`, padX, y + 18);
+  ctx.textAlign = "right";
+  ctx.fillText(data.dateText, W - padX, y + 18);
+}
+
+// --- LAYOUT 1: PODIUM & BARS ---
+function drawPodiumBody(
+  ctx: CanvasRenderingContext2D,
+  padX: number,
+  contentW: number,
+  W: number,
+  startY: number,
+  data: SessionInfographicData,
+  avatarImages: Record<string, HTMLImageElement>,
+  palette: Palette
+): number {
+  let y = startY;
+  const activePlayers = data.players.filter((p) => p.stats.gamesPlayed > 0);
+
+  if (activePlayers.length >= 3) {
+    y = drawSectionHeader(
+      ctx,
+      padX,
+      W,
+      y,
+      "Top Podium",
+      palette,
+      `Ranked by ${data.rankingMetricLabel}`
+    );
+
+    const cardH = 266;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(padX, y, contentW, cardH, 22);
+    ctx.fillStyle = palette.surface;
+    ctx.fill();
+    ctx.strokeStyle = palette.border;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    const p1 = data.players[0];
+    const p2 = data.players[1];
+    const p3 = data.players[2];
+
+    const colW = (contentW - 48) / 3;
+    const baseBottom = y + cardH - 18;
+
+    const slots = [
+      {
+        player: p2,
+        x: padX + 20,
+        pedestalH: 88,
+        avatarR: 25,
+        fill: hexToRgba(palette.teamB, 0.14),
+        stroke: hexToRgba(palette.teamB, 0.35),
+        rankColor: palette.teamB,
+        isFirst: false,
+      },
+      {
+        player: p1,
+        x: padX + 24 + colW,
+        pedestalH: 118,
+        avatarR: 31,
+        fill: hexToRgba(palette.brand, 0.15),
+        stroke: hexToRgba(palette.brand, 0.42),
+        rankColor: palette.gold,
+        isFirst: true,
+      },
+      {
+        player: p3,
+        x: padX + 28 + colW * 2,
+        pedestalH: 72,
+        avatarR: 23,
+        fill: hexToRgba(palette.teamA, 0.13),
+        stroke: hexToRgba(palette.teamA, 0.32),
+        rankColor: palette.teamA,
+        isFirst: false,
+      },
+    ];
+
+    for (const slot of slots) {
+      const cx = slot.x + colW / 2;
+      const pedTop = baseBottom - slot.pedestalH;
+
+      // Pedestal block
+      ctx.beginPath();
+      ctx.roundRect(slot.x, pedTop, colW, slot.pedestalH, [14, 14, 10, 10]);
+      ctx.fillStyle = slot.fill;
+      ctx.fill();
+      ctx.strokeStyle = slot.stroke;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Avatar + optional crown above pedestal
+      const avatarCy = pedTop - slot.avatarR - 30;
+      if (slot.isFirst) {
+        drawCrown(ctx, cx, avatarCy - slot.avatarR - 14, palette.gold);
+      }
+      drawPlayerAvatar(
+        ctx,
+        slot.player.name,
+        slot.player.avatarUrl,
+        avatarImages[slot.player.playerId],
+        cx,
+        avatarCy,
+        slot.avatarR,
+        palette,
+        slot.isFirst ? palette.gold : undefined
+      );
+
+      // Player name right above pedestal
+      ctx.fillStyle = palette.text;
+      ctx.font = `800 ${slot.isFirst ? 17 : 15}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(
+        truncateText(ctx, slot.player.name, colW - 10),
+        cx,
+        pedTop - 14
+      );
+
+      // Rank + Primary Metric + W-L inside pedestal
+      ctx.fillStyle = slot.rankColor;
+      ctx.font = '800 14px "JetBrains Mono", monospace';
+      ctx.fillText(`#${slot.player.rank}`, cx, pedTop + 18);
+
+      ctx.fillStyle = palette.text;
+      ctx.font = `800 ${slot.isFirst ? 20 : 17}px "JetBrains Mono", monospace`;
+      ctx.fillText(
+        truncateText(ctx, slot.player.primaryValue, colW - 14),
+        cx,
+        pedTop + (slot.isFirst ? 50 : 42)
+      );
+
+      ctx.fillStyle = palette.textMuted;
+      ctx.font = '600 13px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.fillText(
+        `${slot.player.stats.gamesWon}W–${slot.player.stats.gamesLost}L`,
+        cx,
+        baseBottom - 14
+      );
+    }
+
+    ctx.restore();
+    y += cardH + 26;
+  }
+
+  // Horizontal Bar Comparison + Win Rate Donut Card
+  y = drawSectionHeader(
+    ctx,
+    padX,
+    W,
+    y,
+    "Standings & Win Rate",
+    palette,
+    data.rankingMetricLabel
+  );
+
+  const barRowH = 74;
+  const barCardH = Math.max(1, data.players.length) * barRowH;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(padX, y, contentW, barCardH, 20);
+  ctx.fillStyle = palette.surface;
+  ctx.fill();
+  ctx.strokeStyle = palette.border;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  data.players.forEach((p, idx) => {
+    const top = y + idx * barRowH;
+    if (idx > 0) {
+      ctx.beginPath();
+      ctx.moveTo(padX + 18, top);
+      ctx.lineTo(padX + contentW - 18, top);
+      ctx.strokeStyle = palette.border;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    const rowMidY = top + barRowH / 2;
+    const barColor = palette.seriesColors[idx % palette.seriesColors.length];
+
+    // Avatar
+    drawPlayerAvatar(
+      ctx,
+      p.name,
+      p.avatarUrl,
+      avatarImages[p.playerId],
+      padX + 38,
+      rowMidY,
+      19,
+      palette
+    );
+
+    // Win % Ring on far right
+    drawWinRateRing(
+      ctx,
+      padX + contentW - 42,
+      rowMidY,
+      22,
+      p.stats.winPct,
+      barColor,
+      palette
+    );
+
+    // Name + primary metric above proportional bar
+    const trackLeft = padX + 70;
+    const trackW = contentW - 70 - 82;
+
+    ctx.font = '800 17px "JetBrains Mono", monospace';
+    const valW = ctx.measureText(p.primaryValue).width;
+    ctx.fillStyle = idx === 0 ? palette.brand : palette.text;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    ctx.fillText(p.primaryValue, trackLeft + trackW, top + 24);
+
+    ctx.fillStyle = palette.text;
+    ctx.font = '700 17px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textAlign = "left";
+    ctx.fillText(
+      truncateText(ctx, `${p.rank}. ${p.name}`, trackW - valW - 14),
+      trackLeft,
+      top + 24
+    );
+
+    // Proportional progress bar
+    const barY = top + 46;
+    const barH = 11;
+    const frac = computeBarFraction(p, data.players);
+    ctx.beginPath();
+    ctx.roundRect(trackLeft, barY, trackW, barH, 5.5);
+    ctx.fillStyle = palette.surface2;
+    ctx.fill();
+
+    if (frac > 0) {
+      ctx.beginPath();
+      ctx.roundRect(trackLeft, barY, Math.max(12, trackW * frac), barH, 5.5);
+      ctx.fillStyle = barColor;
+      ctx.fill();
+    }
+  });
+
+  ctx.restore();
+  return y + barCardH + 26;
+}
+
+// --- LAYOUT 2: MOMENTUM GRAPH ---
+function drawMomentumBody(
+  ctx: CanvasRenderingContext2D,
+  padX: number,
+  contentW: number,
+  W: number,
+  startY: number,
+  data: SessionInfographicData,
+  avatarImages: Record<string, HTMLImageElement>,
+  palette: Palette
+): number {
+  let y = startY;
+
+  // Champion spotlight
+  if (data.players.length > 0) {
+    const champ = data.players[0];
+    const cardH = 98;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(padX, y, contentW, cardH, 20);
+    ctx.fillStyle = palette.surface;
+    ctx.fill();
+    ctx.strokeStyle = hexToRgba(palette.brand, 0.35);
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    drawPlayerAvatar(
+      ctx,
+      champ.name,
+      champ.avatarUrl,
+      avatarImages[champ.playerId],
+      padX + 44,
+      y + cardH / 2,
+      26,
+      palette,
+      palette.gold
+    );
+
+    drawWinRateRing(
+      ctx,
+      padX + contentW - 44,
+      y + cardH / 2,
+      24,
+      champ.stats.winPct,
+      palette.brand,
+      palette
+    );
+
+    ctx.fillStyle = palette.gold;
+    ctx.font = '800 13px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText("SESSION LEADER", padX + 86, y + 16);
+
+    ctx.fillStyle = palette.text;
+    ctx.font = '800 22px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(
+      truncateText(ctx, champ.name, contentW - 220),
+      padX + 86,
+      y + 36
+    );
+
+    ctx.fillStyle = palette.brand;
+    ctx.font = '800 17px "JetBrains Mono", monospace';
+    ctx.fillText(
+      `${champ.primaryValue}  ·  ${champ.stats.gamesWon}W–${champ.stats.gamesLost}L`,
+      padX + 86,
+      y + 66
+    );
+    ctx.restore();
+    y += cardH + 24;
+  }
+
+  // Cumulative Points Multi-Line Chart
+  y = drawSectionHeader(
+    ctx,
+    padX,
+    W,
+    y,
+    "Cumulative Points",
+    palette,
+    "Game by game"
+  );
+
+  const legendRows = Math.ceil(data.progression.length / 2);
+  const chartPlotH = 230;
+  const legendAreaH = legendRows * 30 + 18;
+  const chartCardH = chartPlotH + legendAreaH + 22;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(padX, y, contentW, chartCardH, 20);
+  ctx.fillStyle = palette.surface;
+  ctx.fill();
+  ctx.strokeStyle = palette.border;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  const plotLeft = padX + 62;
+  const plotRight = padX + contentW - 26;
+  const plotTop = y + 24;
+  const plotBottom = y + chartPlotH - 32;
+  const plotW = Math.max(80, plotRight - plotLeft);
+  const plotH = Math.max(80, plotBottom - plotTop);
+
+  const allVals = data.progression.flatMap((s) => s.values);
+  const rawMin = allVals.length > 0 ? Math.min(0, ...allVals) : 0;
+  const rawMax = allVals.length > 0 ? Math.max(100, ...allVals) : 500;
+  const span = Math.max(100, rawMax - rawMin);
+  const yMin = Math.floor((rawMin - span * 0.06) / 100) * 100;
+  const yMax = Math.ceil((rawMax + span * 0.1) / 100) * 100;
+  const ySpan = Math.max(100, yMax - yMin);
+
+  const steps = Math.max(1, data.gamesPlayedCount);
+  const mapX = (stepIdx: number) => plotLeft + (plotW * stepIdx) / steps;
+  const mapY = (val: number) => plotTop + plotH * (1 - (val - yMin) / ySpan);
+
+  // Horizontal grid lines
+  const yTicks = 4;
+  ctx.font = '600 12px "JetBrains Mono", monospace';
+  ctx.textBaseline = "middle";
+  for (let i = 0; i <= yTicks; i++) {
+    const frac = i / yTicks;
+    const val = Math.round(yMin + ySpan * frac);
+    const py = plotTop + plotH * (1 - frac);
+
+    ctx.beginPath();
+    ctx.moveTo(plotLeft, py);
+    ctx.lineTo(plotRight, py);
+    ctx.strokeStyle = palette.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = palette.textFaint;
+    ctx.textAlign = "right";
+    ctx.fillText(String(val), plotLeft - 10, py);
+  }
+
+  // X ticks
+  ctx.font = '600 12px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  for (let s = 0; s <= steps; s++) {
+    const px = mapX(s);
+    ctx.beginPath();
+    ctx.moveTo(px, plotTop);
+    ctx.lineTo(px, plotBottom);
+    ctx.strokeStyle = hexToRgba(palette.border, 0.45);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = palette.textFaint;
+    ctx.fillText(s === 0 ? "Start" : `G${s}`, px, plotBottom + 8);
+  }
+
+  // Series lines & dots
+  data.progression.forEach((series, idx) => {
+    const color = palette.seriesColors[idx % palette.seriesColors.length];
+    const pts = series.values.map((val, stepIdx) => ({
+      x: mapX(stepIdx),
+      y: mapY(val),
+    }));
+
+    if (pts.length >= 2) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[i];
+        const p1 = pts[i + 1];
+        const ctrlX = (p0.x + p1.x) / 2;
+        ctx.bezierCurveTo(ctrlX, p0.y, ctrlX, p1.y, p1.x, p1.y);
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = idx === 0 ? 3.6 : 2.8;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const pt of pts) {
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = palette.surface;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+  });
+
+  // Clean 2-column legend inside bottom of chart card
+  const legendTop = y + chartPlotH + 8;
+  const legColW = (contentW - 44) / 2;
+  data.progression.forEach((series, idx) => {
+    const col = idx % 2;
+    const row = Math.floor(idx / 2);
+    const lx = padX + 22 + col * legColW;
+    const ly = legendTop + row * 30 + 12;
+    const color = palette.seriesColors[idx % palette.seriesColors.length];
+    const finalPts = series.values[series.values.length - 1] ?? 0;
+
+    ctx.beginPath();
+    ctx.arc(lx + 6, ly, 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+
+    const ptsStr = `${finalPts.toLocaleString()} pts`;
+    ctx.font = '700 14px "JetBrains Mono", monospace';
+    const ptsW = ctx.measureText(ptsStr).width;
+    ctx.fillStyle = palette.text;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    ctx.fillText(ptsStr, lx + legColW - 14, ly);
+
+    ctx.fillStyle = palette.textMuted;
+    ctx.font = '700 14px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textAlign = "left";
+    ctx.fillText(
+      truncateText(ctx, series.name, legColW - ptsW - 36),
+      lx + 18,
+      ly
+    );
+  });
+
+  ctx.restore();
+  y += chartCardH + 26;
+
+  // Compact Standings
+  y = drawSectionHeader(
+    ctx,
+    padX,
+    W,
+    y,
+    "Standings",
+    palette,
+    data.rankingMetricLabel
+  );
+  const rowH = 66;
+  const cardH = Math.max(1, data.players.length) * rowH;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(padX, y, contentW, cardH, 20);
+  ctx.fillStyle = palette.surface;
+  ctx.fill();
+  ctx.strokeStyle = palette.border;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  data.players.forEach((p, idx) => {
+    const top = y + idx * rowH;
+    const midY = top + rowH / 2;
+    if (idx > 0) {
+      ctx.beginPath();
+      ctx.moveTo(padX + 18, top);
+      ctx.lineTo(padX + contentW - 18, top);
+      ctx.strokeStyle = palette.border;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    const color = palette.seriesColors[idx % palette.seriesColors.length];
+    ctx.beginPath();
+    ctx.arc(padX + 26, midY, 5, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+
+    drawPlayerAvatar(
+      ctx,
+      p.name,
+      p.avatarUrl,
+      avatarImages[p.playerId],
+      padX + 56,
+      midY,
+      19,
+      palette
+    );
+
+    ctx.font = '800 19px "JetBrains Mono", monospace';
+    const valW = ctx.measureText(p.primaryValue).width;
+    ctx.fillStyle = idx === 0 ? palette.brand : palette.text;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    ctx.fillText(p.primaryValue, padX + contentW - 18, midY);
+
+    const nameLeft = padX + 86;
+    const maxW = Math.max(120, padX + contentW - 30 - valW - nameLeft);
+
+    ctx.fillStyle = palette.text;
+    ctx.font = '700 17px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(truncateText(ctx, p.name, maxW), nameLeft, midY - 1);
+
+    ctx.fillStyle = palette.textMuted;
+    ctx.font = '600 13px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textBaseline = "top";
+    ctx.fillText(truncateText(ctx, p.secondaryText, maxW), nameLeft, midY + 3);
+  });
+
+  ctx.restore();
+  return y + cardH + 26;
+}
+
+// --- LAYOUT 3: MOBILE BOLD ---
+function drawMobileBoldBody(
+  ctx: CanvasRenderingContext2D,
+  padX: number,
+  contentW: number,
+  W: number,
+  startY: number,
+  data: SessionInfographicData,
+  avatarImages: Record<string, HTMLImageElement>,
+  palette: Palette
+): number {
+  let y = startY;
+
+  // Big Hero Leader Card
+  if (data.players.length > 0) {
+    const champ = data.players[0];
+    const heroH = 132;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(padX, y, contentW, heroH, 22);
+    ctx.fillStyle = palette.surface;
+    ctx.fill();
+    ctx.strokeStyle = hexToRgba(palette.brand, 0.4);
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    drawPlayerAvatar(
+      ctx,
+      champ.name,
+      champ.avatarUrl,
+      avatarImages[champ.playerId],
+      padX + 52,
+      y + heroH / 2,
+      32,
+      palette,
+      palette.gold
+    );
+
+    drawWinRateRing(
+      ctx,
+      padX + contentW - 52,
+      y + heroH / 2,
+      28,
+      champ.stats.winPct,
+      palette.brand,
+      palette
+    );
+
+    const textLeft = padX + 102;
+    const maxW = contentW - 102 - 96;
+
+    ctx.fillStyle = palette.gold;
+    ctx.font = '800 14px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText("CHAMPION", textLeft, y + 18);
+
+    ctx.fillStyle = palette.text;
+    ctx.font = '800 24px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(truncateText(ctx, champ.name, maxW), textLeft, y + 40);
+
+    ctx.fillStyle = palette.brand;
+    ctx.font = '800 26px "JetBrains Mono", monospace';
+    ctx.fillText(
+      truncateText(ctx, champ.primaryValue, maxW),
+      textLeft,
+      y + 74
+    );
+
+    ctx.restore();
+    y += heroH + 26;
+  }
+
+  // Full-Width Large Progress-Bar Standings
+  y = drawSectionHeader(
+    ctx,
+    padX,
+    W,
+    y,
+    "Standings",
+    palette,
+    data.rankingMetricLabel
+  );
+
+  const rowH = 92;
+  const cardH = Math.max(1, data.players.length) * rowH;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(padX, y, contentW, cardH, 22);
+  ctx.fillStyle = palette.surface;
+  ctx.fill();
+  ctx.strokeStyle = palette.border;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  data.players.forEach((p, idx) => {
+    const top = y + idx * rowH;
+    if (idx > 0) {
+      ctx.beginPath();
+      ctx.moveTo(padX + 20, top);
+      ctx.lineTo(padX + contentW - 20, top);
+      ctx.strokeStyle = palette.border;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    const barColor = palette.seriesColors[idx % palette.seriesColors.length];
+    drawPlayerAvatar(
+      ctx,
+      p.name,
+      p.avatarUrl,
+      avatarImages[p.playerId],
+      padX + 42,
+      top + 36,
+      20,
+      palette
+    );
+
+    const contentLeft = padX + 76;
+    const rightEdge = padX + contentW - 20;
+    const innerW = rightEdge - contentLeft;
+
+    ctx.font = '800 22px "JetBrains Mono", monospace';
+    const valW = ctx.measureText(p.primaryValue).width;
+    ctx.fillStyle = idx === 0 ? palette.brand : palette.text;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    ctx.fillText(p.primaryValue, rightEdge, top + 28);
+
+    ctx.fillStyle = palette.text;
+    ctx.font = '800 20px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textAlign = "left";
+    ctx.fillText(
+      truncateText(ctx, `${p.rank}. ${p.name}`, innerW - valW - 14),
+      contentLeft,
+      top + 28
+    );
+
+    // Secondary metadata
+    ctx.fillStyle = palette.textMuted;
+    ctx.font = '600 14px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(
+      truncateText(ctx, p.secondaryText, innerW),
+      contentLeft,
+      top + 52
+    );
+
+    // Bold horizontal bar
+    const barY = top + 69;
+    const barH = 10;
+    const frac = computeBarFraction(p, data.players);
+    ctx.beginPath();
+    ctx.roundRect(contentLeft, barY, innerW, barH, 5);
+    ctx.fillStyle = palette.surface2;
+    ctx.fill();
+
+    if (frac > 0) {
+      ctx.beginPath();
+      ctx.roundRect(contentLeft, barY, Math.max(14, innerW * frac), barH, 5);
+      ctx.fillStyle = barColor;
+      ctx.fill();
+    }
+  });
+
+  ctx.restore();
+  return y + cardH + 26;
+}
+
+function measureCanvasHeight(
+  data: SessionInfographicData,
+  options: InfographicRenderOptions
+): number {
+  const headerH = 158;
+  let y = headerH + 24;
+
+  const highlights = options.includeAllDetails
+    ? data.allHighlights
+    : data.compactHighlights;
+
+  if (options.layout === "podium") {
+    const activeCount = data.players.filter((p) => p.stats.gamesPlayed > 0).length;
+    if (activeCount >= 3) {
+      y += 32 + 266 + 26;
+    }
+    y += 32 + Math.max(1, data.players.length) * 74 + 26;
+    if (highlights.length > 0) {
+      const rows = Math.ceil(highlights.length / 2);
+      y += 32 + rows * 138 + Math.max(0, rows - 1) * 14 + 26;
+    }
+  } else if (options.layout === "momentum") {
+    if (data.players.length > 0) y += 98 + 24;
+    const legendRows = Math.ceil(data.progression.length / 2);
+    const chartCardH = 230 + (legendRows * 30 + 18) + 22;
+    y += 32 + chartCardH + 26;
+    y += 32 + Math.max(1, data.players.length) * 66 + 26;
+    if (highlights.length > 0) {
+      const rows = Math.ceil(highlights.length / 2);
+      y += 32 + rows * 138 + Math.max(0, rows - 1) * 14 + 26;
+    }
+  } else {
+    // bold
+    if (data.players.length > 0) y += 132 + 26;
+    y += 32 + Math.max(1, data.players.length) * 92 + 26;
+    if (highlights.length > 0) {
+      y += 32 + highlights.length * 104 + (highlights.length - 1) * 14 + 26;
+    }
+  }
+
+  if (options.includeAllDetails) {
+    if (data.players.length > 0) {
+      y += 32 + data.players.length * 82 + 26;
+    }
+    if (data.games.length > 0) {
+      y += 32 + data.games.length * 54 + 26;
+    }
+  }
+
+  const footerH = 44;
+  return y + footerH;
 }
 
 export async function renderSessionInfographicToCanvas(
@@ -369,526 +1728,84 @@ export async function renderSessionInfographicToCanvas(
   const palette = readThemePalette();
   const avatarImages = await loadAvatarImages(data);
 
-  const width = 1080;
-  const padX = 48;
-  const contentW = width - padX * 2;
-
-  const headerH = 216;
-  const leaderboardRowH = 86;
-  const highlights = options.includeAllDetails
-    ? data.allHighlights
-    : data.compactHighlights;
-  const highlightRows = Math.ceil(highlights.length / 2);
-  const highlightCardH = 148;
-  const highlightGap = 18;
-
-  const breakdownRowH = 56;
-  const breakdownHeaderH = 44;
-  const gameRowH = 56;
-
-  // Measure total height carefully
-  let y = headerH + 34;
-
-  // Leaderboard section
-  y += 38; // section title
-  const leaderboardCardH = Math.max(1, data.players.length) * leaderboardRowH;
-  y += leaderboardCardH + 34;
-
-  // Highlights section
-  if (highlights.length > 0) {
-    y += 38; // section title
-    y +=
-      highlightRows * highlightCardH +
-      Math.max(0, highlightRows - 1) * highlightGap +
-      34;
-  }
-
-  // Optional full details sections
-  if (options.includeAllDetails) {
-    if (data.players.length > 0) {
-      y += 38; // Player breakdown title
-      y += breakdownHeaderH + data.players.length * breakdownRowH + 34;
-    }
-    if (data.games.length > 0) {
-      y += 38; // Games played title
-      y += data.games.length * gameRowH + 34;
-    }
-  }
-
-  const footerH = 68;
-  const totalHeight = y + footerH;
-
-  canvas.width = width;
-  canvas.height = totalHeight;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Canvas context unavailable");
-
-  // Wait for bundled web fonts if available
   if (typeof document !== "undefined" && document.fonts?.ready) {
     await document.fonts.ready;
   }
 
+  const W = 720;
+  const dpr = 2;
+  const padX = 28;
+  const contentW = W - padX * 2;
+  const headerH = 158;
+  const totalHeight = measureCanvasHeight(data, options);
+
+  canvas.width = W * dpr;
+  canvas.height = totalHeight * dpr;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas context unavailable");
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
   // Background
   ctx.fillStyle = palette.bg;
-  ctx.fillRect(0, 0, width, totalHeight);
+  ctx.fillRect(0, 0, W, totalHeight);
 
-  // --- 1. HERO HEADER ---
-  ctx.save();
-  ctx.fillStyle = palette.navBg;
-  ctx.fillRect(0, 0, width, headerH);
+  const title = options.includeAllDetails
+    ? "Session Report"
+    : options.layout === "momentum"
+      ? "Session Momentum"
+      : "Session Recap";
 
-  // Subtle decorative card motif in top-right corner
-  ctx.save();
-  ctx.translate(width - 170, 22);
-  ctx.rotate(0.14);
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(0, 0, 118, 162, 16);
-  ctx.stroke();
-  ctx.restore();
+  drawHeader(ctx, W, padX, contentW, headerH, title, data, palette);
 
-  ctx.save();
-  ctx.translate(width - 135, 34);
-  ctx.rotate(0.24);
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(0, 0, 118, 162, 16);
-  ctx.stroke();
-  ctx.restore();
+  let y = headerH + 24;
 
-  // Brand dragon mark + name
-  ctx.save();
-  ctx.translate(padX, 34);
-  ctx.scale(0.32, 0.32);
-  ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
-  ctx.fill(new Path2D(DRAGON_LOGO_PATH), "evenodd");
-  ctx.restore();
-
-  ctx.fillStyle = "rgba(255, 255, 255, 0.82)";
-  ctx.font = '700 20px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.textBaseline = "middle";
-  ctx.textAlign = "left";
-  ctx.fillText("Tichu Counter", padX + 52, 51);
-
-  // Main Headline
-  ctx.fillStyle = "#FFFFFF";
-  ctx.font = '800 42px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.textBaseline = "top";
-  ctx.fillText(
-    options.includeAllDetails ? "Session Report" : "Session Recap",
-    padX,
-    84
-  );
-
-  // Clean unboxed metadata row with middot separators
-  const metaText = `${data.dateText}  ·  ${data.durationText}  ·  ${
-    data.gamesPlayedCount
-  } game${data.gamesPlayedCount === 1 ? "" : "s"}  ·  ${
-    data.totalRoundsCount
-  } round${data.totalRoundsCount === 1 ? "" : "s"}`;
-  ctx.fillStyle = "rgba(255, 255, 255, 0.84)";
-  ctx.font = '600 19px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText(truncateText(ctx, metaText, contentW - 40), padX, 148);
-  ctx.restore();
-
-  let cursorY = headerH + 34;
-
-  // Helper for section headers
-  const drawSectionHeader = (title: string, rightNote?: string) => {
-    ctx.fillStyle = palette.text;
-    ctx.font = '800 24px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.textAlign = "left";
-    ctx.textBaseline = "top";
-    ctx.fillText(title, padX, cursorY);
-
-    if (rightNote) {
-      ctx.fillStyle = palette.textMuted;
-      ctx.font = '600 17px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.textAlign = "right";
-      ctx.fillText(rightNote, width - padX, cursorY + 4);
-    }
-    cursorY += 38;
-  };
-
-  // --- 2. STANDINGS / LEADERBOARD ---
-  drawSectionHeader("Standings", `Ranked by ${data.rankingMetricLabel}`);
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(padX, cursorY, contentW, leaderboardCardH, 22);
-  ctx.fillStyle = palette.surface;
-  ctx.fill();
-  ctx.strokeStyle = palette.border;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  data.players.forEach((player, idx) => {
-    const rowTop = cursorY + idx * leaderboardRowH;
-    const rowMidY = rowTop + leaderboardRowH / 2;
-
-    if (idx === 0 && player.stats.gamesPlayed > 0) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(padX + 1, rowTop + 1, contentW - 2, leaderboardRowH - 1, [
-        21,
-        21,
-        data.players.length === 1 ? 21 : 0,
-        data.players.length === 1 ? 21 : 0,
-      ]);
-      ctx.fillStyle = hexToRgba(palette.brand, 0.055);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    if (idx > 0) {
-      ctx.beginPath();
-      ctx.moveTo(padX + 22, rowTop);
-      ctx.lineTo(width - padX - 22, rowTop);
-      ctx.strokeStyle = palette.border;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    }
-
-    // Rank badge
-    const rankCx = padX + 42;
-    ctx.beginPath();
-    ctx.arc(rankCx, rowMidY, 19, 0, Math.PI * 2);
-    ctx.fillStyle =
-      idx === 0 && player.stats.gamesPlayed > 0
-        ? palette.goldBg
-        : palette.surface2;
-    ctx.fill();
-
-    ctx.fillStyle =
-      idx === 0 && player.stats.gamesPlayed > 0
-        ? palette.gold
-        : palette.textMuted;
-    ctx.font = '800 18px "JetBrains Mono", monospace';
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(String(player.rank), rankCx, rowMidY + 1);
-
-    // Avatar
-    const avatarCx = padX + 102;
-    drawPlayerAvatar(
+  if (options.layout === "podium") {
+    y = drawPodiumBody(ctx, padX, contentW, W, y, data, avatarImages, palette);
+  } else if (options.layout === "momentum") {
+    y = drawMomentumBody(ctx, padX, contentW, W, y, data, avatarImages, palette);
+  } else {
+    y = drawMobileBoldBody(
       ctx,
-      player.name,
-      player.avatarUrl,
-      avatarImages[player.playerId],
-      avatarCx,
-      rowMidY,
-      24,
+      padX,
+      contentW,
+      W,
+      y,
+      data,
+      avatarImages,
       palette
     );
-
-    // Right-aligned primary metric
-    ctx.font = '800 26px "JetBrains Mono", monospace';
-    const primaryW = ctx.measureText(player.primaryValue).width;
-    ctx.fillStyle =
-      idx === 0 && player.stats.gamesPlayed > 0 ? palette.brand : palette.text;
-    ctx.textAlign = "right";
-    ctx.textBaseline = "middle";
-    ctx.fillText(player.primaryValue, width - padX - 24, rowMidY);
-
-    // Name + secondary record
-    const nameLeft = padX + 144;
-    const nameMaxW = Math.max(140, width - padX - 36 - primaryW - nameLeft);
-
-    ctx.fillStyle = palette.text;
-    ctx.font = '700 22px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.textAlign = "left";
-    ctx.textBaseline = "bottom";
-    ctx.fillText(truncateText(ctx, player.name, nameMaxW), nameLeft, rowMidY - 2);
-
-    ctx.fillStyle = palette.textMuted;
-    ctx.font = '500 16px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.textBaseline = "top";
-    ctx.fillText(
-      truncateText(ctx, player.secondaryText, nameMaxW),
-      nameLeft,
-      rowMidY + 4
-    );
-  });
-  ctx.restore();
-
-  cursorY += leaderboardCardH + 34;
-
-  // --- 3. SESSION HIGHLIGHTS GRID ---
-  if (highlights.length > 0) {
-    drawSectionHeader("Session Highlights");
-    const colW = (contentW - highlightGap) / 2;
-
-    highlights.forEach((hl: InfographicHighlight, idx: number) => {
-      const col = idx % 2;
-      const row = Math.floor(idx / 2);
-      const isLastOdd =
-        highlights.length % 2 === 1 && idx === highlights.length - 1;
-      const cardX = padX + col * (colW + highlightGap);
-      const cardY = cursorY + row * (highlightCardH + highlightGap);
-      const cardW = isLastOdd ? contentW : colW;
-
-      const accent = toneColor(hl.tone, palette);
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(cardX, cardY, cardW, highlightCardH, 20);
-      ctx.fillStyle = palette.surface;
-      ctx.fill();
-      ctx.strokeStyle = palette.border;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      // Small icon badge in top-right
-      ctx.beginPath();
-      ctx.arc(cardX + cardW - 34, cardY + 34, 18, 0, Math.PI * 2);
-      ctx.fillStyle = hexToRgba(accent, 0.12);
-      ctx.fill();
-      drawHighlightGlyph(ctx, hl.id, cardX + cardW - 46, cardY + 22, accent);
-
-      // Label
-      ctx.fillStyle = palette.textMuted;
-      ctx.font = '700 17px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.textAlign = "left";
-      ctx.textBaseline = "top";
-      ctx.fillText(hl.label, cardX + 22, cardY + 20);
-
-      // Value
-      ctx.fillStyle = accent;
-      ctx.font = '800 32px "JetBrains Mono", monospace';
-      ctx.fillText(
-        truncateText(ctx, hl.value, cardW - 92),
-        cardX + 22,
-        cardY + 50
-      );
-
-      // Detail (up to 2 lines)
-      ctx.fillStyle = palette.textMuted;
-      ctx.font = '600 16px "Plus Jakarta Sans", system-ui, sans-serif';
-      const detailLines = wrapLines(ctx, hl.detail, cardW - 44, 2);
-      detailLines.forEach((line, lIdx) => {
-        ctx.fillText(line, cardX + 22, cardY + 96 + lIdx * 20);
-      });
-      ctx.restore();
-    });
-
-    cursorY +=
-      highlightRows * highlightCardH +
-      Math.max(0, highlightRows - 1) * highlightGap +
-      34;
   }
 
-  // --- 4. FULL DETAILS SECTIONS (Option B) ---
-  if (options.includeAllDetails) {
-    // 4a. Player Tichu & Efficiency Breakdown Table
-    if (data.players.length > 0) {
-      drawSectionHeader("Player Breakdown", "Won / Lost calls");
-      const tableH =
-        breakdownHeaderH + data.players.length * breakdownRowH;
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(padX, cursorY, contentW, tableH, 22);
-      ctx.fillStyle = palette.surface;
-      ctx.fill();
-      ctx.strokeStyle = palette.border;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      // Table column centers (right-to-left from right edge)
-      const colDwX = width - padX - 42;
-      const colTX = width - padX - 150;
-      const colGtX = width - padX - 270;
-      const colAvgX = width - padX - 388;
-      const colWlX = width - padX - 498;
-      const nameX = padX + 24;
-      const nameColMaxW = colWlX - 50 - nameX;
-
-      // Header tint
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(padX + 1, cursorY + 1, contentW - 2, breakdownHeaderH, [
-        21,
-        21,
-        0,
-        0,
-      ]);
-      ctx.fillStyle = palette.surface2;
-      ctx.fill();
-      ctx.restore();
-
-      ctx.fillStyle = palette.textMuted;
-      ctx.font = '700 15px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.textBaseline = "middle";
-      const headerMidY = cursorY + breakdownHeaderH / 2;
-
-      ctx.textAlign = "left";
-      ctx.fillText("Player", nameX, headerMidY);
-      ctx.textAlign = "center";
-      ctx.fillText("W–L", colWlX, headerMidY);
-      ctx.fillText("Avg", colAvgX, headerMidY);
-      ctx.fillText("GT", colGtX, headerMidY);
-      ctx.fillText("Tichu", colTX, headerMidY);
-      ctx.fillText("⇉ DW", colDwX, headerMidY);
-
-      data.players.forEach((p, idx) => {
-        const rowTop = cursorY + breakdownHeaderH + idx * breakdownRowH;
-        const rowMidY = rowTop + breakdownRowH / 2;
-
-        ctx.beginPath();
-        ctx.moveTo(padX + 18, rowTop);
-        ctx.lineTo(width - padX - 18, rowTop);
-        ctx.strokeStyle = palette.border;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-
-        ctx.fillStyle = palette.text;
-        ctx.font = '700 18px "Plus Jakarta Sans", system-ui, sans-serif';
-        ctx.textAlign = "left";
-        ctx.fillText(truncateText(ctx, p.name, nameColMaxW), nameX, rowMidY);
-
-        ctx.font = '600 17px "JetBrains Mono", monospace';
-        ctx.textAlign = "center";
-
-        ctx.fillStyle = palette.text;
-        ctx.fillText(
-          `${p.stats.gamesWon}–${p.stats.gamesLost}`,
-          colWlX,
-          rowMidY
-        );
-
-        ctx.fillStyle = palette.textMuted;
-        ctx.fillText(
-          p.stats.gamesPlayed > 0 ? String(p.stats.avgPointsPerGame) : "—",
-          colAvgX,
-          rowMidY
-        );
-
-        const gtTotal = p.stats.grandTichuWon + p.stats.grandTichuLost;
-        ctx.fillStyle =
-          p.stats.grandTichuWon > p.stats.grandTichuLost
-            ? palette.brand
-            : p.stats.grandTichuLost > p.stats.grandTichuWon
-              ? palette.danger
-              : palette.textMuted;
-        ctx.fillText(
-          gtTotal > 0
-            ? `${p.stats.grandTichuWon}/${p.stats.grandTichuLost}`
-            : "—",
-          colGtX,
-          rowMidY
-        );
-
-        const tTotal = p.stats.tichuWon + p.stats.tichuLost;
-        ctx.fillStyle =
-          p.stats.tichuWon > p.stats.tichuLost
-            ? palette.brand
-            : p.stats.tichuLost > p.stats.tichuWon
-              ? palette.danger
-              : palette.textMuted;
-        ctx.fillText(
-          tTotal > 0 ? `${p.stats.tichuWon}/${p.stats.tichuLost}` : "—",
-          colTX,
-          rowMidY
-        );
-
-        ctx.fillStyle =
-          p.stats.doubleWins > 0 ? palette.teamC : palette.textMuted;
-        ctx.fillText(
-          p.stats.doubleWins > 0 ? `${p.stats.doubleWins}×` : "—",
-          colDwX,
-          rowMidY
-        );
-      });
-      ctx.restore();
-
-      cursorY += tableH + 34;
-    }
-
-    // 4b. Game-by-Game Results
-    if (data.games.length > 0) {
-      drawSectionHeader("Games Played", `${data.games.length} completed`);
-      const gamesH = data.games.length * gameRowH;
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(padX, cursorY, contentW, gamesH, 22);
-      ctx.fillStyle = palette.surface;
-      ctx.fill();
-      ctx.strokeStyle = palette.border;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      data.games.forEach((g, idx) => {
-        const rowTop = cursorY + idx * gameRowH;
-        const rowMidY = rowTop + gameRowH / 2;
-
-        if (idx > 0) {
-          ctx.beginPath();
-          ctx.moveTo(padX + 20, rowTop);
-          ctx.lineTo(width - padX - 20, rowTop);
-          ctx.strokeStyle = palette.border;
-          ctx.lineWidth = 1;
-          ctx.stroke();
-        }
-
-        // Game index label
-        ctx.fillStyle = palette.brand;
-        ctx.font = '800 17px "JetBrains Mono", monospace';
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-        ctx.fillText(`G${g.gameNumber}`, padX + 24, rowMidY);
-
-        // Score on right
-        ctx.font = '800 20px "JetBrains Mono", monospace';
-        const scoreW = ctx.measureText(g.scoreText).width;
-        ctx.fillStyle = palette.text;
-        ctx.textAlign = "right";
-        ctx.fillText(g.scoreText, width - padX - 24, rowMidY);
-
-        // Rounds count before score
-        const roundsStr = `${g.roundsCount} rds`;
-        ctx.font = '600 15px "Plus Jakarta Sans", system-ui, sans-serif';
-        const rdsW = ctx.measureText(roundsStr).width;
-        ctx.fillStyle = palette.textFaint;
-        ctx.fillText(roundsStr, width - padX - 42 - scoreW, rowMidY);
-
-        // Winner names
-        const winnerLeft = padX + 76;
-        const winnerMaxW = Math.max(
-          120,
-          width - padX - 60 - scoreW - rdsW - winnerLeft
-        );
-        ctx.fillStyle = palette.text;
-        ctx.font = '600 18px "Plus Jakarta Sans", system-ui, sans-serif';
-        ctx.textAlign = "left";
-        ctx.fillText(
-          truncateText(ctx, `Won by ${g.winnerLabel}`, winnerMaxW),
-          winnerLeft,
-          rowMidY
-        );
-      });
-      ctx.restore();
-
-      cursorY += gamesH + 34;
-    }
-  }
-
-  // --- 5. FOOTER ---
-  ctx.fillStyle = palette.textFaint;
-  ctx.font = '600 16px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.textBaseline = "middle";
-  const footerMidY = cursorY + footerH / 2 - 8;
-
-  ctx.textAlign = "left";
-  ctx.fillText(
-    `Tichu Counter  ·  ${data.playerCount} players`,
+  const highlights = options.includeAllDetails
+    ? data.allHighlights
+    : data.compactHighlights;
+  y = drawHighlightsSection(
+    ctx,
     padX,
-    footerMidY
+    contentW,
+    W,
+    y,
+    highlights,
+    options.layout === "bold",
+    palette
   );
-  ctx.textAlign = "right";
-  ctx.fillText(data.dateText, width - padX, footerMidY);
+
+  if (options.includeAllDetails) {
+    y = drawTichuBreakdownCards(
+      ctx,
+      padX,
+      contentW,
+      W,
+      y,
+      data.players,
+      avatarImages,
+      palette
+    );
+    y = drawGamesSection(ctx, padX, contentW, W, y, data, palette);
+  }
+
+  drawFooter(ctx, padX, W, y, data, palette);
 }
 
 export async function renderSessionInfographicPngBlob(
