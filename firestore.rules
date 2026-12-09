@@ -208,8 +208,8 @@ service cloud.firestore {
     }
 
     function isValidSessionRecap(data) {
-      return data.ownerUid is string && isValidId(data.ownerUid) &&
-        data.sessionId is string && isValidId(data.sessionId) &&
+      return data.ownerUid is string && data.ownerUid.size() <= 128 &&
+        isValidId(data.sessionId) &&
         data.revoked is bool &&
         data.defaultLayout in ['podium', 'momentum', 'bold'] &&
         data.defaultIncludeAllDetails is bool &&
@@ -225,50 +225,34 @@ service cloud.firestore {
         data.playerNamesLine is string && data.playerNamesLine.size() >= 1 && data.playerNamesLine.size() <= 400 &&
         data.players is list && data.players.size() >= 1 && data.players.size() <= 10 &&
         data.players[0] is map &&
-        data.players[0].playerId is string && isValidId(data.players[0].playerId) &&
-        data.players[0].name is string && data.players[0].name.size() >= 1 && data.players[0].name.size() <= 60 &&
+        data.players[0].playerId is string && data.players[0].playerId.size() <= 128 &&
+        data.players[0].name is string && data.players[0].name.size() <= 60 &&
         (!('avatarUrl' in data.players[0]) || isValidAvatarUrl(data.players[0].avatarUrl)) &&
         data.players[0].stats is map &&
-        data.players[0].stats.gamesPlayed is int &&
-        data.players[0].stats.totalPoints is int &&
         data.progression is list && data.progression.size() <= 10 &&
         (data.progression.size() == 0 || (
           data.progression[0] is map &&
-          data.progression[0].playerId is string && isValidId(data.progression[0].playerId) &&
-          data.progression[0].name is string && data.progression[0].name.size() >= 1 && data.progression[0].name.size() <= 60 &&
           data.progression[0].values is list && data.progression[0].values.size() <= 201
         )) &&
         data.pointSources is map &&
-        data.pointSources.cardPoints is int &&
-        data.pointSources.tichuBonusPoints is int &&
-        data.pointSources.doubleWinPoints is int &&
-        data.pointSources.tichuPenaltyPoints is int &&
         data.pointSources.totalPositivePoints is int &&
         (!('bestPartnership' in data) || (
           data.bestPartnership is map &&
           data.bestPartnership.playerIds is list && data.bestPartnership.playerIds.size() == 2 &&
-          data.bestPartnership.names is list && data.bestPartnership.names.size() == 2 &&
-          data.bestPartnership.wins is int &&
-          data.bestPartnership.gamesPlayed is int &&
-          data.bestPartnership.winPct is int &&
-          data.bestPartnership.totalPoints is int
+          data.bestPartnership.names is list && data.bestPartnership.names.size() == 2
         )) &&
         data.highlights is list && data.highlights.size() <= 6 &&
         (data.highlights.size() == 0 || (
           data.highlights[0] is map &&
-          data.highlights[0].id is string && data.highlights[0].id.size() >= 1 && data.highlights[0].id.size() <= 40 &&
-          data.highlights[0].label is string && data.highlights[0].label.size() >= 1 && data.highlights[0].label.size() <= 60 &&
-          data.highlights[0].value is string && data.highlights[0].value.size() >= 1 && data.highlights[0].value.size() <= 60 &&
-          data.highlights[0].detail is string && data.highlights[0].detail.size() <= 160 &&
+          data.highlights[0].id is string && data.highlights[0].id.size() <= 40 &&
           data.highlights[0].tone in ['brand', 'teamA', 'teamB', 'teamC', 'danger']
         )) &&
         data.games is list && data.games.size() <= 200 &&
         (data.games.size() == 0 || (
           data.games[0] is map &&
           data.games[0].gameNumber is int &&
-          data.games[0].winnerLabel is string && data.games[0].winnerLabel.size() >= 1 && data.games[0].winnerLabel.size() <= 160 &&
-          data.games[0].scoreText is string && data.games[0].scoreText.size() >= 1 && data.games[0].scoreText.size() <= 80 &&
-          data.games[0].roundsCount is int &&
+          data.games[0].winnerLabel is string && data.games[0].winnerLabel.size() <= 160 &&
+          data.games[0].scoreText is string && data.games[0].scoreText.size() <= 80 &&
           data.games[0].teams is list && data.games[0].teams.size() <= 3 &&
           (!('roundProgression' in data.games[0]) || (
             data.games[0].roundProgression is list &&
@@ -277,17 +261,7 @@ service cloud.firestore {
               data.games[0].roundProgression[0] is map &&
               data.games[0].roundProgression[0].roundNumber is int &&
               data.games[0].roundProgression[0].scores is list &&
-              data.games[0].roundProgression[0].scores.size() >= 2 &&
-              data.games[0].roundProgression[0].scores.size() <= 3 &&
-              data.games[0].roundProgression[0].scores[0] is int &&
-              (!('tichuBadges' in data.games[0].roundProgression[0]) || (
-                data.games[0].roundProgression[0].tichuBadges is list &&
-                data.games[0].roundProgression[0].tichuBadges.size() <= 3 &&
-                (data.games[0].roundProgression[0].tichuBadges.size() == 0 || (
-                  data.games[0].roundProgression[0].tichuBadges[0] is string &&
-                  data.games[0].roundProgression[0].tichuBadges[0].size() <= 16
-                ))
-              ))
+              data.games[0].roundProgression[0].scores.size() <= 3
             ))
           ))
         )) &&
@@ -658,16 +632,16 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
         isValidShareToken(recapId) &&
-        incoming().ownerUid == request.auth.uid &&
-        incoming().revoked == false &&
-        incoming().keys().hasAll([
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.revoked == false &&
+        request.resource.data.keys().hasAll([
           'ownerUid', 'sessionId', 'revoked', 'defaultLayout',
           'defaultIncludeAllDetails', 'defaultRankingMetric',
           'dateText', 'durationText', 'gamesPlayedCount', 'totalRoundsCount',
           'playerCount', 'playerNamesLine', 'players', 'progression',
           'pointSources', 'highlights', 'games', 'createdAt', 'updatedAt'
         ]) &&
-        incoming().keys().hasOnly([
+        request.resource.data.keys().hasOnly([
           'ownerUid', 'sessionId', 'revoked', 'defaultLayout',
           'defaultIncludeAllDetails', 'defaultRankingMetric',
           'dateText', 'durationText', 'gamesPlayedCount', 'totalRoundsCount',
@@ -675,22 +649,22 @@ service cloud.firestore {
           'pointSources', 'bestPartnership', 'highlights', 'games',
           'createdAt', 'updatedAt'
         ]) &&
-        isValidSessionRecap(incoming()) &&
-        exists(/databases/$(database)/documents/sessions/$(incoming().sessionId)) &&
-        request.auth.uid in get(/databases/$(database)/documents/sessions/$(incoming().sessionId)).data.participantUids;
+        isValidSessionRecap(request.resource.data) &&
+        exists(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)) &&
+        request.auth.uid in get(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data.participantUids;
 
       allow update: if isSignedIn() &&
         isValidShareToken(recapId) &&
-        isValidSessionRecap(incoming()) &&
-        existing().ownerUid == request.auth.uid &&
-        incoming().ownerUid == existing().ownerUid &&
-        incoming().sessionId == existing().sessionId &&
-        incoming().createdAt == existing().createdAt &&
-        existing().revoked == false && (
+        isValidSessionRecap(request.resource.data) &&
+        resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.ownerUid == resource.data.ownerUid &&
+        request.resource.data.sessionId == resource.data.sessionId &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        resource.data.revoked == false && (
           // Action 1: Owner updates recap stats snapshot or default display options
           (
-            incoming().revoked == false &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
+            request.resource.data.revoked == false &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'defaultLayout', 'defaultIncludeAllDetails', 'defaultRankingMetric',
               'dateText', 'durationText', 'gamesPlayedCount', 'totalRoundsCount',
               'playerCount', 'playerNamesLine', 'players', 'progression',
@@ -699,8 +673,8 @@ service cloud.firestore {
           ) ||
           // Action 2: Owner permanently revokes this recap link (terminal state)
           (
-            incoming().revoked == true &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['revoked', 'updatedAt'])
+            request.resource.data.revoked == true &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revoked', 'updatedAt'])
           )
         );
 
