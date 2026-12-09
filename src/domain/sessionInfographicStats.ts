@@ -44,17 +44,43 @@ export interface InfographicPlayerRow {
   secondaryText: string;
 }
 
+export interface InfographicGameTeamScore {
+  label: string;
+  score: number;
+  isWinner: boolean;
+  tone: "teamA" | "teamB" | "teamC";
+}
+
 export interface InfographicGameRow {
   gameNumber: number;
   winnerLabel: string;
   scoreText: string;
   roundsCount: number;
+  teams: InfographicGameTeamScore[];
 }
 
 export interface InfographicProgressionSeries {
   playerId: string;
   name: string;
-  values: number[]; // length = gamesPlayedCount + 1 (starts at 0)
+  values: number[];
+}
+
+export interface InfographicPointSources {
+  cardPoints: number;
+  tichuBonusPoints: number;
+  doubleWinPoints: number;
+  tichuPenaltyPoints: number; // positive magnitude of lost calls
+  totalPositivePoints: number;
+}
+
+export interface InfographicPartnership {
+  playerIds: [string, string];
+  names: [string, string];
+  avatarUrls: [string | null, string | null];
+  wins: number;
+  gamesPlayed: number;
+  winPct: number;
+  totalPoints: number;
 }
 
 export interface SessionInfographicData {
@@ -72,6 +98,8 @@ export interface SessionInfographicData {
   allHighlights: InfographicHighlight[];
   games: InfographicGameRow[];
   progression: InfographicProgressionSeries[];
+  pointSources: InfographicPointSources;
+  bestPartnership: InfographicPartnership | null;
 }
 
 function teamPlayerIdsForRound(
@@ -219,7 +247,7 @@ export function buildSessionInfographicData(
     secondaryText: formatSecondaryMetric(rankingMetric, entry.stats),
   }));
 
-  // Cumulative session points progression across finishedGames (in standings order)
+  // Cumulative session points progression across finishedGames
   const progression: InfographicProgressionSeries[] = players.map((pRow) => {
     const resetAt = playersById[pRow.playerId]?.statsResetAt ?? 0;
     const values = [0];
@@ -247,7 +275,123 @@ export function buildSessionInfographicData(
     };
   });
 
-  // Game-by-game summary rows
+  // Point sources breakdown across all finished rounds
+  let rawCardPoints = 0;
+  let tichuBonusPoints = 0;
+  let doubleWinPoints = 0;
+  let tichuPenaltyPoints = 0;
+
+  for (const g of finishedGames) {
+    const sortedRounds = [...g.rounds].sort(
+      (a, b) => a.roundNumber - b.roundNumber
+    );
+    const teamCount = g.mode === "threeTeams" ? 3 : 2;
+    sortedRounds.forEach((r, rIdx) => {
+      const prev = rIdx === 0 ? null : sortedRounds[rIdx - 1];
+      for (let t = 0; t < teamCount; t++) {
+        if (g.mode === "threeTeams" && !r.activeTeams.includes(t)) continue;
+        const delta = (r.scores[t] ?? 0) - (prev?.scores[t] ?? 0);
+        const mod = r.tichuMods[t] ?? 0;
+        const dwPts = r.doubleWins[t] ? 200 : 0;
+        const cardPts = delta - mod - dwPts;
+        rawCardPoints += Math.max(0, cardPts);
+        if (mod > 0) tichuBonusPoints += mod;
+        else if (mod < 0) tichuPenaltyPoints += Math.abs(mod);
+        doubleWinPoints += dwPts;
+      }
+    });
+  }
+
+  const totalPositivePoints =
+    rawCardPoints + tichuBonusPoints + doubleWinPoints;
+  const pointSources: InfographicPointSources = {
+    cardPoints: rawCardPoints,
+    tichuBonusPoints,
+    doubleWinPoints,
+    tichuPenaltyPoints,
+    totalPositivePoints,
+  };
+
+  // Best Partnership (when fixed/3-team games rotate across >= 2 distinct pairs)
+  const pairStats = new Map<
+    string,
+    {
+      playerIds: [string, string];
+      wins: number;
+      gamesPlayed: number;
+      totalPoints: number;
+    }
+  >();
+
+  for (const g of finishedGames) {
+    if (g.mode !== "fixed" && g.mode !== "threeTeams") continue;
+    const sides: Array<{ side: "A" | "B" | "C"; idx: number }> =
+      g.mode === "threeTeams"
+        ? [
+            { side: "A", idx: 0 },
+            { side: "B", idx: 1 },
+            { side: "C", idx: 2 },
+          ]
+        : [
+            { side: "A", idx: 0 },
+            { side: "B", idx: 1 },
+          ];
+    for (const s of sides) {
+      const team = g.teams[s.idx] ?? [];
+      if (team.length !== 2) continue;
+      const sortedIds = [...team].sort() as [string, string];
+      const key = sortedIds.join("::");
+      const prev = pairStats.get(key) ?? {
+        playerIds: [team[0], team[1]],
+        wins: 0,
+        gamesPlayed: 0,
+        totalPoints: 0,
+      };
+      const pts =
+        s.side === "A"
+          ? g.finalScores?.teamA ?? 0
+          : s.side === "B"
+            ? g.finalScores?.teamB ?? 0
+            : g.finalScores?.teamC ?? 0;
+      prev.gamesPlayed += 1;
+      if (g.winner === s.side) prev.wins += 1;
+      prev.totalPoints += pts;
+      pairStats.set(key, prev);
+    }
+  }
+
+  let bestPartnership: InfographicPartnership | null = null;
+  if (pairStats.size >= 3 || (pairStats.size >= 2 && finishedGames.length >= 2)) {
+    const candidates = Array.from(pairStats.values())
+      .filter((p) => p.wins > 0)
+      .sort((a, b) => {
+        const winPctA = a.wins / a.gamesPlayed;
+        const winPctB = b.wins / b.gamesPlayed;
+        if (b.wins !== a.wins) return b.wins - a.wins;
+        if (winPctB !== winPctA) return winPctB - winPctA;
+        return b.totalPoints - a.totalPoints;
+      });
+    const topPair = candidates[0];
+    if (topPair) {
+      const [idA, idB] = topPair.playerIds;
+      const nameA = resolvePlayerName(idA, playersById, session.playerNames);
+      const nameB = resolvePlayerName(idB, playersById, session.playerNames);
+      bestPartnership = {
+        playerIds: [idA, idB],
+        names: [nameA, nameB],
+        avatarUrls: [
+          playersById[idA]?.avatarUrl ?? null,
+          playersById[idB]?.avatarUrl ?? null,
+        ],
+        wins: topPair.wins,
+        gamesPlayed: topPair.gamesPlayed,
+        winPct: Math.round((topPair.wins / topPair.gamesPlayed) * 100),
+        totalPoints: topPair.totalPoints,
+      };
+    }
+  }
+
+  // Game-by-game summary rows + per-team scores for versus bars
   const gameRows: InfographicGameRow[] = finishedGames.map((g, idx) => {
     const gameNumber = idx + 1;
     let winnerLabel = "Tied";
@@ -264,11 +408,54 @@ export function buildSessionInfographicData(
     }
 
     let scoreText = "—";
+    const teams: InfographicGameTeamScore[] = [];
     if (g.finalScores) {
-      scoreText =
-        g.mode === "threeTeams" && g.finalScores.teamC != null
-          ? `${g.finalScores.teamA} – ${g.finalScores.teamB} – ${g.finalScores.teamC}`
-          : `${g.finalScores.teamA} – ${g.finalScores.teamB}`;
+      const aLabel = formatNames(
+        teamPlayerIdsForGame(g, "A"),
+        playersById,
+        g.playerNames,
+        session.playerNames,
+        " & "
+      );
+      const bLabel = formatNames(
+        teamPlayerIdsForGame(g, "B"),
+        playersById,
+        g.playerNames,
+        session.playerNames,
+        g.mode === "rotation" ? ", " : " & "
+      );
+      teams.push(
+        {
+          label: aLabel || "Team A",
+          score: g.finalScores.teamA,
+          isWinner: g.winner === "A",
+          tone: "teamA",
+        },
+        {
+          label: bLabel || "Team B",
+          score: g.finalScores.teamB,
+          isWinner: g.winner === "B",
+          tone: "teamB",
+        }
+      );
+      if (g.mode === "threeTeams" && g.finalScores.teamC != null) {
+        const cLabel = formatNames(
+          teamPlayerIdsForGame(g, "C"),
+          playersById,
+          g.playerNames,
+          session.playerNames,
+          " & "
+        );
+        teams.push({
+          label: cLabel || "Team C",
+          score: g.finalScores.teamC,
+          isWinner: g.winner === "C",
+          tone: "teamC",
+        });
+        scoreText = `${g.finalScores.teamA} – ${g.finalScores.teamB} – ${g.finalScores.teamC}`;
+      } else {
+        scoreText = `${g.finalScores.teamA} – ${g.finalScores.teamB}`;
+      }
     }
 
     return {
@@ -276,13 +463,14 @@ export function buildSessionInfographicData(
       winnerLabel,
       scoreText,
       roundsCount: g.rounds.length,
+      teams,
     };
   });
 
   // Compute highlights from finishedGames & player stats
   const highlights: InfographicHighlight[] = [];
 
-  // 1. Best Single Game Score (highest team final score)
+  // 1. Best Single Game Score
   let bestGameScore = -Infinity;
   let bestGameLabels: string[] = [];
   finishedGames.forEach((g, idx) => {
@@ -373,7 +561,7 @@ export function buildSessionInfographicData(
     });
   }
 
-  // 3. Tichu Sniper (best net Tichu/Grand Tichu performance)
+  // 3. Tichu Sniper
   const callers = players
     .map((p) => {
       const won = p.stats.grandTichuWon + p.stats.tichuWon;
@@ -433,7 +621,7 @@ export function buildSessionInfographicData(
     });
   }
 
-  // 5. Biggest Comeback (winner trailed by >= 50 pts earlier in the game)
+  // 5. Biggest Comeback
   let maxComeback = 0;
   let comebackDetail = "";
   finishedGames.forEach((g, idx) => {
@@ -507,7 +695,6 @@ export function buildSessionInfographicData(
     });
   }
 
-  // Guarantee at least 4 highlights for compact card when Tichu/DW didn't occur
   if (highlights.length < 4 && players.length > 0) {
     const mostWins = Math.max(...players.map((p) => p.stats.gamesWon));
     if (mostWins > 0 && !highlights.some((h) => h.id === "mostWins")) {
@@ -549,5 +736,7 @@ export function buildSessionInfographicData(
     allHighlights: highlights.slice(0, 6),
     games: gameRows,
     progression,
+    pointSources,
+    bestPartnership,
   };
 }

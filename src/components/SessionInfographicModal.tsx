@@ -246,7 +246,7 @@ export function SessionInfographicModal({
                 Include all details
               </div>
               <div className="text-xs text-ink-muted">
-                Tichu call bars & game-by-game results
+                Tichu risk chart & head-to-head game bars
               </div>
             </div>
             <button
