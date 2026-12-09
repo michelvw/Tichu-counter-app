@@ -52,12 +52,19 @@ export interface InfographicGameTeamScore {
   tone: "teamA" | "teamB" | "teamC";
 }
 
+export interface InfographicGameRoundPoint {
+  roundNumber: number;
+  scores: number[];
+  tichuBadges?: string[];
+}
+
 export interface InfographicGameRow {
   gameNumber: number;
   winnerLabel: string;
   scoreText: string;
   roundsCount: number;
   teams: InfographicGameTeamScore[];
+  roundProgression?: InfographicGameRoundPoint[];
 }
 
 export interface InfographicProgressionSeries {
@@ -471,12 +478,44 @@ export function buildSessionInfographicData(
       }
     }
 
+    const sortedRounds = [...g.rounds].sort(
+      (a, b) => a.roundNumber - b.roundNumber
+    );
+    const teamCount = g.mode === "threeTeams" ? 3 : 2;
+    const roundProgression: InfographicGameRoundPoint[] = sortedRounds.map(
+      (r) => {
+        const scores = Array.from({ length: teamCount }, (_, i) =>
+          Math.trunc(r.scores[i] ?? 0)
+        );
+        const badges = Array.from({ length: teamCount }, (_, i) => {
+          const call = tichuCallFromMod(r.tichuMods[i] ?? 0);
+          const meta = TICHU_CALL_META[call];
+          const dw = r.doubleWins[i] ?? false;
+          const callStr = meta.shortBadge
+            ? meta.isLost
+              ? `✗${meta.shortBadge}`
+              : meta.shortBadge
+            : "";
+          return ((dw ? "⇉ " : "") + callStr).trim();
+        });
+        const point: InfographicGameRoundPoint = {
+          roundNumber: r.roundNumber,
+          scores,
+        };
+        if (badges.some((b) => b.length > 0)) {
+          point.tichuBadges = badges;
+        }
+        return point;
+      }
+    );
+
     return {
       gameNumber,
       winnerLabel,
       scoreText,
       roundsCount: g.rounds.length,
       teams,
+      roundProgression,
     };
   });
 

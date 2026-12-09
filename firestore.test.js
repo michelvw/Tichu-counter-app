@@ -800,6 +800,11 @@ test("SessionRecaps allow unauthenticated single-doc get by token while enforcin
           { label: "Alice & Bob", score: 510, isWinner: true, tone: "teamA" },
           { label: "Carol & Dave", score: 320, isWinner: false, tone: "teamB" },
         ],
+        roundProgression: [
+          { roundNumber: 1, scores: [75, 25], tichuBadges: ["", ""] },
+          { roundNumber: 2, scores: [275, 25], tichuBadges: ["⇉ T", ""] },
+          { roundNumber: 7, scores: [510, 320] },
+        ],
       },
     ],
     createdAt: created,

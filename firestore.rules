@@ -269,7 +269,27 @@ service cloud.firestore {
           data.games[0].winnerLabel is string && data.games[0].winnerLabel.size() >= 1 && data.games[0].winnerLabel.size() <= 160 &&
           data.games[0].scoreText is string && data.games[0].scoreText.size() >= 1 && data.games[0].scoreText.size() <= 80 &&
           data.games[0].roundsCount is int &&
-          data.games[0].teams is list && data.games[0].teams.size() <= 3
+          data.games[0].teams is list && data.games[0].teams.size() <= 3 &&
+          (!('roundProgression' in data.games[0]) || (
+            data.games[0].roundProgression is list &&
+            data.games[0].roundProgression.size() <= 500 &&
+            (data.games[0].roundProgression.size() == 0 || (
+              data.games[0].roundProgression[0] is map &&
+              data.games[0].roundProgression[0].roundNumber is int &&
+              data.games[0].roundProgression[0].scores is list &&
+              data.games[0].roundProgression[0].scores.size() >= 2 &&
+              data.games[0].roundProgression[0].scores.size() <= 3 &&
+              data.games[0].roundProgression[0].scores[0] is int &&
+              (!('tichuBadges' in data.games[0].roundProgression[0]) || (
+                data.games[0].roundProgression[0].tichuBadges is list &&
+                data.games[0].roundProgression[0].tichuBadges.size() <= 3 &&
+                (data.games[0].roundProgression[0].tichuBadges.size() == 0 || (
+                  data.games[0].roundProgression[0].tichuBadges[0] is string &&
+                  data.games[0].roundProgression[0].tichuBadges[0].size() <= 16
+                ))
+              ))
+            ))
+          ))
         )) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);

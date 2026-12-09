@@ -273,7 +273,7 @@
         "pointSources": { "type": "object", "description": "Aggregate breakdown of card points, Tichu bonuses/penalties, and double wins." },
         "bestPartnership": { "type": "object", "description": "Optional top 2-player pairing stats." },
         "highlights": { "type": "array", "description": "Computed session highlights (up to 6)." },
-        "games": { "type": "array", "description": "Per-game team scores and winners (max 200)." },
+        "games": { "type": "array", "description": "Per-game team scores, winners, and optional round-by-round score progression (max 200)." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
       },

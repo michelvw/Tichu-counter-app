@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
   AlertCircle,
   Download,
@@ -25,6 +25,7 @@ import {
   RankingMetricId,
 } from "../domain/models";
 import {
+  InfographicGameRow,
   InfographicHighlightTone,
   InfographicPlayerRow,
   InfographicPointSources,
@@ -832,6 +833,266 @@ function TichuRiskChart({ players }: { players: InfographicPlayerRow[] }) {
   );
 }
 
+function buildSmoothSvgPath(pts: Array<{ x: number; y: number }>): string {
+  if (pts.length === 0) return "";
+  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i];
+    const p1 = pts[i + 1];
+    const ctrlX = ((p0.x + p1.x) / 2).toFixed(1);
+    d += ` C ${ctrlX} ${p0.y.toFixed(1)}, ${ctrlX} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+  }
+  return d;
+}
+
+function buildSmoothAreaSvgPath(
+  pts: Array<{ x: number; y: number }>,
+  baseLineY: number
+): string {
+  if (pts.length < 2) return "";
+  const curve = buildSmoothSvgPath(pts);
+  const last = pts[pts.length - 1];
+  const first = pts[0];
+  return `${curve} L ${last.x.toFixed(1)} ${baseLineY.toFixed(1)} L ${first.x.toFixed(1)} ${baseLineY.toFixed(1)} Z`;
+}
+
+function GameProgressMiniChart({ game }: { game: InfographicGameRow }) {
+  const uid = useId();
+  const rounds = game.roundProgression;
+  if (!rounds || rounds.length === 0) return null;
+
+  const teamCount = Math.min(3, Math.max(2, game.teams.length || rounds[0].scores.length));
+  const width = 440;
+  const height = 166;
+  const padL = 38;
+  const padR = 16;
+  const padT = 18;
+  const padB = 22;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+  const baseLineY = padT + plotH;
+
+  const allScores: number[] = [];
+  for (const r of rounds) {
+    for (let t = 0; t < teamCount; t++) {
+      if (typeof r.scores[t] === "number") allScores.push(r.scores[t]);
+    }
+  }
+  let yMin = 0;
+  let yMax = 100;
+  if (allScores.length > 0) {
+    const rawMin = Math.min(...allScores);
+    const rawMax = Math.max(...allScores);
+    const range = rawMax - rawMin;
+    const padding = Math.max(30, Math.round(range * 0.15));
+    yMin = Math.floor((rawMin - padding) / 10) * 10;
+    yMax = Math.ceil((rawMax + padding) / 10) * 10;
+    if (yMax <= yMin) yMax = yMin + 100;
+  }
+  const ySpan = Math.max(1, yMax - yMin);
+
+  const mapX = (idx: number) =>
+    rounds.length === 1
+      ? padL + plotW * 0.5
+      : padL + (plotW * idx) / (rounds.length - 1);
+  const mapY = (val: number) => padT + plotH * (1 - (val - yMin) / ySpan);
+
+  const tickCount = 4;
+  const yTicks = Array.from({ length: tickCount + 1 }, (_, i) =>
+    Math.round(yMin + (ySpan * i) / tickCount)
+  );
+
+  const teamStrokes = [
+    "var(--team-a)",
+    "var(--team-b)",
+    "var(--team-c)",
+  ];
+  const teamFills = [
+    "var(--team-a-fill)",
+    "var(--team-b-fill)",
+    "var(--team-c)",
+  ];
+
+  const seriesPoints = Array.from({ length: teamCount }, (_, tIdx) =>
+    rounds.map((r, rIdx) => ({
+      x: mapX(rIdx),
+      y: mapY(r.scores[tIdx] ?? 0),
+      val: r.scores[tIdx] ?? 0,
+      badge: r.tichuBadges?.[tIdx]?.trim() ?? "",
+    }))
+  );
+
+  const labelStep = rounds.length > 14 ? 3 : rounds.length > 8 ? 2 : 1;
+
+  return (
+    <div className="pt-2.5 border-t border-line/70 space-y-1.5">
+      <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-ink-muted">
+        <span>Round-by-round progress</span>
+        <div className="flex items-center gap-3 min-w-0">
+          {game.teams.slice(0, teamCount).map((team, idx) => (
+            <span
+              key={`${team.label}-${idx}`}
+              className="inline-flex items-center gap-1 truncate max-w-[110px]"
+            >
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: teamStrokes[idx] }}
+              />
+              <span className="truncate">{team.label}</span>
+            </span>
+          ))}
+        </div>
+      </div>
+
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full h-auto block rounded-lg bg-surface/65 border border-line/60"
+        role="img"
+        aria-label={`Game ${game.gameNumber} round-by-round score progression`}
+      >
+        <defs>
+          {seriesPoints.slice(0, 2).map((_, idx) => (
+            <linearGradient
+              key={idx}
+              id={`${uid}-grad-${idx}`}
+              x1="0"
+              y1="0"
+              x2="0"
+              y2="1"
+            >
+              <stop offset="0%" stopColor={teamFills[idx]} stopOpacity="0.24" />
+              <stop offset="100%" stopColor={teamFills[idx]} stopOpacity="0.02" />
+            </linearGradient>
+          ))}
+        </defs>
+
+        {/* Horizontal gridlines & Y ticks */}
+        {yTicks.map((tick) => {
+          const y = mapY(tick);
+          return (
+            <g key={tick}>
+              <line
+                x1={padL}
+                y1={y}
+                x2={width - padR}
+                y2={y}
+                stroke="var(--border)"
+                strokeWidth="1"
+                strokeDasharray={tick === 0 ? undefined : "3 3"}
+              />
+              <text
+                x={padL - 6}
+                y={y + 3.5}
+                textAnchor="end"
+                className="fill-ink-faint font-mono text-[10px]"
+              >
+                {tick}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Vertical round lines & X round numbers */}
+        {rounds.map((r, idx) => {
+          const x = mapX(idx);
+          const showLabel =
+            idx === 0 || idx === rounds.length - 1 || idx % labelStep === 0;
+          return (
+            <g key={r.roundNumber}>
+              <line
+                x1={x}
+                y1={padT}
+                x2={x}
+                y2={baseLineY}
+                stroke="var(--border)"
+                strokeOpacity="0.55"
+                strokeWidth="0.8"
+              />
+              {showLabel && (
+                <text
+                  x={x}
+                  y={height - 6}
+                  textAnchor="middle"
+                  className="fill-ink-faint font-mono text-[10px]"
+                >
+                  R{r.roundNumber}
+                </text>
+              )}
+            </g>
+          );
+        })}
+
+        {/* Area fills for Team A & Team B */}
+        {seriesPoints.slice(0, 2).map((pts, idx) =>
+          pts.length >= 2 ? (
+            <path
+              key={`area-${idx}`}
+              d={buildSmoothAreaSvgPath(pts, baseLineY)}
+              fill={`url(#${uid}-grad-${idx})`}
+            />
+          ) : null
+        )}
+
+        {/* Team lines */}
+        {seriesPoints.map((pts, idx) =>
+          pts.length >= 2 ? (
+            <path
+              key={`line-${idx}`}
+              d={buildSmoothSvgPath(pts)}
+              fill="none"
+              stroke={teamStrokes[idx]}
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ) : null
+        )}
+
+        {/* Round dots & Tichu/double-win markers */}
+        {seriesPoints.map((pts, tIdx) =>
+          pts.map((pt, rIdx) => {
+            const aVal = seriesPoints[0]?.[rIdx]?.val ?? 0;
+            const bVal = seriesPoints[1]?.[rIdx]?.val ?? 0;
+            const placeAbove =
+              tIdx === 0 ? aVal >= bVal : tIdx === 1 ? aVal < bVal : true;
+            const labelY = Math.max(
+              11,
+              Math.min(baseLineY - 4, placeAbove ? pt.y - 8 : pt.y + 13)
+            );
+            return (
+              <g key={`pt-${tIdx}-${rIdx}`}>
+                <circle
+                  cx={pt.x}
+                  cy={pt.y}
+                  r="4"
+                  fill="var(--surface)"
+                />
+                <circle
+                  cx={pt.x}
+                  cy={pt.y}
+                  r="2.8"
+                  fill={teamStrokes[tIdx]}
+                />
+                {pt.badge && (
+                  <text
+                    x={pt.x}
+                    y={labelY}
+                    textAnchor="middle"
+                    fill={teamStrokes[tIdx]}
+                    className="font-mono text-[9px] font-bold"
+                  >
+                    {pt.badge}
+                  </text>
+                )}
+              </g>
+            );
+          })
+        )}
+      </svg>
+    </div>
+  );
+}
+
 function GamesPlayedSection({ data }: { data: SessionInfographicData }) {
   if (data.games.length === 0) return null;
 
@@ -852,7 +1113,7 @@ function GamesPlayedSection({ data }: { data: SessionInfographicData }) {
           return (
             <div
               key={g.gameNumber}
-              className="rounded-xl bg-surface2/55 border border-line p-3 space-y-2"
+              className="rounded-xl bg-surface2/55 border border-line p-3 space-y-2.5"
             >
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="font-bold text-ink">
@@ -898,6 +1159,8 @@ function GamesPlayedSection({ data }: { data: SessionInfographicData }) {
                   );
                 })}
               </div>
+
+              <GameProgressMiniChart game={g} />
             </div>
           );
         })}

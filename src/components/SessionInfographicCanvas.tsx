@@ -1107,9 +1107,201 @@ function drawTichuRiskRewardCard(
   return y + cardH + 26;
 }
 
-// --- HEAD-TO-HEAD GAME VERSUS BARS (Include all details) ---
+// --- HEAD-TO-HEAD GAME VERSUS BARS + PROGRESS GRAPH (Include all details) ---
+const MINI_GAME_CHART_H = 148;
+
+function hasGameRoundGraph(g: InfographicGameRow): boolean {
+  return Array.isArray(g.roundProgression) && g.roundProgression.length > 0;
+}
+
 function gameRowHeight(g: InfographicGameRow): number {
-  return g.teams.length >= 3 ? 118 : 94;
+  const baseH = g.teams.length >= 3 ? 118 : 94;
+  return hasGameRoundGraph(g) ? baseH + MINI_GAME_CHART_H + 14 : baseH;
+}
+
+function drawMiniSmoothPath(
+  ctx: CanvasRenderingContext2D,
+  pts: Array<{ x: number; y: number }>
+): void {
+  if (pts.length === 0) return;
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i];
+    const p1 = pts[i + 1];
+    const ctrlX = (p0.x + p1.x) / 2;
+    ctx.bezierCurveTo(ctrlX, p0.y, ctrlX, p1.y, p1.x, p1.y);
+  }
+}
+
+function drawGameRoundMiniChart(
+  ctx: CanvasRenderingContext2D,
+  boxX: number,
+  boxY: number,
+  boxW: number,
+  boxH: number,
+  g: InfographicGameRow,
+  palette: Palette
+): void {
+  const rounds = g.roundProgression;
+  if (!rounds || rounds.length === 0) return;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(boxX, boxY, boxW, boxH, 12);
+  ctx.fillStyle = hexToRgba(palette.surface2, 0.52);
+  ctx.fill();
+  ctx.strokeStyle = palette.border;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  const teamCount = Math.min(3, Math.max(2, g.teams.length || rounds[0].scores.length));
+  const plotLeft = boxX + 44;
+  const plotRight = boxX + boxW - 18;
+  const plotTop = boxY + 18;
+  const plotBottom = boxY + boxH - 22;
+  const plotW = Math.max(40, plotRight - plotLeft);
+  const plotH = Math.max(40, plotBottom - plotTop);
+
+  const allScores: number[] = [];
+  for (const r of rounds) {
+    for (let t = 0; t < teamCount; t++) {
+      if (typeof r.scores[t] === "number") allScores.push(r.scores[t]);
+    }
+  }
+  let yMin = 0;
+  let yMax = 100;
+  if (allScores.length > 0) {
+    const rawMin = Math.min(...allScores);
+    const rawMax = Math.max(...allScores);
+    const range = rawMax - rawMin;
+    const padding = Math.max(30, Math.round(range * 0.15));
+    yMin = Math.floor((rawMin - padding) / 10) * 10;
+    yMax = Math.ceil((rawMax + padding) / 10) * 10;
+    if (yMax <= yMin) yMax = yMin + 100;
+  }
+  const ySpan = Math.max(1, yMax - yMin);
+
+  const mapX = (idx: number) =>
+    rounds.length === 1
+      ? plotLeft + plotW * 0.5
+      : plotLeft + (plotW * idx) / (rounds.length - 1);
+  const mapY = (val: number) => plotTop + plotH * (1 - (val - yMin) / ySpan);
+
+  // Horizontal gridlines + Y labels
+  const tickCount = 4;
+  ctx.font = '600 10px "JetBrains Mono", monospace';
+  ctx.textBaseline = "middle";
+  for (let i = 0; i <= tickCount; i++) {
+    const frac = i / tickCount;
+    const val = Math.round(yMin + ySpan * frac);
+    const py = plotTop + plotH * (1 - frac);
+
+    ctx.beginPath();
+    ctx.moveTo(plotLeft, py);
+    ctx.lineTo(plotRight, py);
+    ctx.strokeStyle = palette.border;
+    ctx.lineWidth = val === 0 ? 1.1 : 0.8;
+    ctx.stroke();
+
+    ctx.fillStyle = palette.textFaint;
+    ctx.textAlign = "right";
+    ctx.fillText(String(val), plotLeft - 6, py);
+  }
+
+  // Vertical round hairlines + X labels
+  const labelStep = rounds.length > 14 ? 3 : rounds.length > 8 ? 2 : 1;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  rounds.forEach((r, idx) => {
+    const px = mapX(idx);
+    ctx.beginPath();
+    ctx.moveTo(px, plotTop);
+    ctx.lineTo(px, plotBottom);
+    ctx.strokeStyle = hexToRgba(palette.border, 0.55);
+    ctx.lineWidth = 0.7;
+    ctx.stroke();
+
+    if (idx === 0 || idx === rounds.length - 1 || idx % labelStep === 0) {
+      ctx.fillStyle = palette.textFaint;
+      ctx.fillText(`R${r.roundNumber}`, px, plotBottom + 5);
+    }
+  });
+
+  const teamColors = [palette.teamA, palette.teamB, palette.teamC];
+  const seriesPoints = Array.from({ length: teamCount }, (_, tIdx) =>
+    rounds.map((r, rIdx) => ({
+      x: mapX(rIdx),
+      y: mapY(r.scores[tIdx] ?? 0),
+      val: r.scores[tIdx] ?? 0,
+      badge: r.tichuBadges?.[tIdx]?.trim() ?? "",
+    }))
+  );
+
+  // Area fills for Team A & Team B
+  seriesPoints.slice(0, 2).forEach((pts, idx) => {
+    if (pts.length < 2) return;
+    ctx.save();
+    ctx.beginPath();
+    drawMiniSmoothPath(ctx, pts);
+    ctx.lineTo(pts[pts.length - 1].x, plotBottom);
+    ctx.lineTo(pts[0].x, plotBottom);
+    ctx.closePath();
+
+    const grad = ctx.createLinearGradient(0, plotTop, 0, plotBottom);
+    grad.addColorStop(0, hexToRgba(teamColors[idx], 0.22));
+    grad.addColorStop(1, hexToRgba(teamColors[idx], 0.02));
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // Smooth lines
+  seriesPoints.forEach((pts, idx) => {
+    if (pts.length < 2) return;
+    ctx.save();
+    ctx.beginPath();
+    drawMiniSmoothPath(ctx, pts);
+    ctx.strokeStyle = teamColors[idx];
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.stroke();
+    ctx.restore();
+  });
+
+  // Round dots & Tichu/double-win callouts
+  ctx.font = '700 9.5px "JetBrains Mono", monospace';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  seriesPoints.forEach((pts, tIdx) => {
+    const color = teamColors[tIdx];
+    pts.forEach((pt, rIdx) => {
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = palette.surface;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 2.9, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+
+      if (pt.badge) {
+        const aVal = seriesPoints[0]?.[rIdx]?.val ?? 0;
+        const bVal = seriesPoints[1]?.[rIdx]?.val ?? 0;
+        const placeAbove =
+          tIdx === 0 ? aVal >= bVal : tIdx === 1 ? aVal < bVal : true;
+        const labelY = Math.max(
+          boxY + 10,
+          Math.min(plotBottom - 6, placeAbove ? pt.y - 10 : pt.y + 11)
+        );
+        ctx.fillStyle = color;
+        ctx.fillText(pt.badge, pt.x, labelY);
+      }
+    });
+  });
+
+  ctx.restore();
 }
 
 function drawGamesVersusCard(
@@ -1215,6 +1407,19 @@ function drawGamesVersusCard(
       ctx.textAlign = "right";
       ctx.fillText(String(team.score), padX + contentW - 20, ty);
     });
+
+    if (hasGameRoundGraph(g)) {
+      const chartTop = rowTop + (g.teams.length >= 3 ? 114 : 90);
+      drawGameRoundMiniChart(
+        ctx,
+        padX + 20,
+        chartTop,
+        contentW - 40,
+        MINI_GAME_CHART_H,
+        g,
+        palette
+      );
+    }
 
     rowTop += rH;
   });

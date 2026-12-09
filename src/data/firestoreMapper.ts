@@ -35,6 +35,7 @@ import {
 } from "../domain/models";
 import {
   buildInfographicPlayerRows,
+  InfographicGameRoundPoint,
   InfographicGameRow,
   InfographicGameTeamScore,
   InfographicHighlight,
@@ -1174,18 +1175,35 @@ function recapSnapshotBodyMaps(recap: SessionRecapShare): {
     tone: recapToneOrDefault(h.tone),
   }));
 
-  const games = data.games.slice(0, 200).map((g) => ({
-    gameNumber: Math.max(1, Math.trunc(g.gameNumber)),
-    winnerLabel: (g.winnerLabel.trim() || "Tied").slice(0, 160),
-    scoreText: (g.scoreText.trim() || "—").slice(0, 80),
-    roundsCount: Math.max(0, Math.trunc(g.roundsCount)),
-    teams: g.teams.slice(0, 3).map((t) => ({
-      label: (t.label.trim() || "Team").slice(0, 120),
-      score: Math.trunc(t.score),
-      isWinner: Boolean(t.isWinner),
-      tone: recapTeamToneOrDefault(t.tone),
-    })),
-  }));
+  const games = data.games.slice(0, 200).map((g) => {
+    const out: Record<string, unknown> = {
+      gameNumber: Math.max(1, Math.trunc(g.gameNumber)),
+      winnerLabel: (g.winnerLabel.trim() || "Tied").slice(0, 160),
+      scoreText: (g.scoreText.trim() || "—").slice(0, 80),
+      roundsCount: Math.max(0, Math.trunc(g.roundsCount)),
+      teams: g.teams.slice(0, 3).map((t) => ({
+        label: (t.label.trim() || "Team").slice(0, 120),
+        score: Math.trunc(t.score),
+        isWinner: Boolean(t.isWinner),
+        tone: recapTeamToneOrDefault(t.tone),
+      })),
+    };
+    if (Array.isArray(g.roundProgression) && g.roundProgression.length > 0) {
+      out.roundProgression = g.roundProgression.slice(0, 500).map((rp) => {
+        const pt: Record<string, unknown> = {
+          roundNumber: Math.max(1, Math.trunc(rp.roundNumber)),
+          scores: rp.scores.slice(0, 3).map((s) => Math.trunc(s)),
+        };
+        if (Array.isArray(rp.tichuBadges) && rp.tichuBadges.length > 0) {
+          pt.tichuBadges = rp.tichuBadges
+            .slice(0, 3)
+            .map((b) => String(b).trim().slice(0, 16));
+        }
+        return pt;
+      });
+    }
+    return out;
+  });
 
   return {
     defaultLayout: parseInfographicLayout(recap.defaultLayout),
@@ -1432,6 +1450,32 @@ export function sessionRecapFromSnapshot(
               };
             })
             .filter((x): x is InfographicGameTeamScore => x !== null);
+          const roundProgression: InfographicGameRoundPoint[] | undefined =
+            Array.isArray(m.roundProgression)
+              ? m.roundProgression
+                  .map((rpRaw, rIdx): InfographicGameRoundPoint | null => {
+                    if (!rpRaw || typeof rpRaw !== "object") return null;
+                    const rp = rpRaw as Record<string, unknown>;
+                    const scores = asIntList(rp.scores).slice(0, 3);
+                    if (scores.length < 2) return null;
+                    const rawBadges = Array.isArray(rp.tichuBadges)
+                      ? rp.tichuBadges
+                          .slice(0, 3)
+                          .map((b) => (typeof b === "string" ? b.trim() : ""))
+                      : undefined;
+                    return {
+                      roundNumber:
+                        typeof rp.roundNumber === "number"
+                          ? rp.roundNumber
+                          : rIdx + 1,
+                      scores,
+                      ...(rawBadges && rawBadges.some((b) => b.length > 0)
+                        ? { tichuBadges: rawBadges }
+                        : {}),
+                    };
+                  })
+                  .filter((x): x is InfographicGameRoundPoint => x !== null)
+              : undefined;
           return {
             gameNumber:
               typeof m.gameNumber === "number" ? m.gameNumber : idx + 1,
@@ -1440,6 +1484,9 @@ export function sessionRecapFromSnapshot(
             scoreText: typeof m.scoreText === "string" ? m.scoreText : "—",
             roundsCount: typeof m.roundsCount === "number" ? m.roundsCount : 0,
             teams,
+            ...(roundProgression && roundProgression.length > 0
+              ? { roundProgression }
+              : {}),
           };
         })
         .filter((x): x is InfographicGameRow => x !== null)
