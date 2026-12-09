@@ -857,9 +857,17 @@ function buildSmoothAreaSvgPath(
 }
 
 function GameProgressMiniChart({ game }: { game: InfographicGameRow }) {
-  const uid = useId();
+  const rawUid = useId();
+  const uid = rawUid.replace(/[^a-zA-Z0-9_-]/g, "");
   const rounds = game.roundProgression;
-  if (!rounds || rounds.length === 0) return null;
+  if (!rounds || rounds.length === 0) {
+    if (game.roundsCount <= 0) return null;
+    return (
+      <div className="pt-2 border-t border-line/70 text-[11px] text-ink-muted">
+        Round progress graph not stored in this older recap link — re-save the link from the app to include it.
+      </div>
+    );
+  }
 
   const teamCount = Math.min(3, Math.max(2, game.teams.length || rounds[0].scores.length));
   const width = 440;

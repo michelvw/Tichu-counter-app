@@ -71,10 +71,12 @@ export function SessionInfographicModal({
   );
   const [isExportingPng, setIsExportingPng] = useState(false);
   const [isSharingLink, setIsSharingLink] = useState(false);
+  const [isCopyingLink, setIsCopyingLink] = useState(false);
   const [isRevokingLink, setIsRevokingLink] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [isRenderingPreview, setIsRenderingPreview] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const backfilledRecapIdRef = useRef<string | null>(null);
 
   const activeRecap = useMemo(() => {
     if (!session) return null;
@@ -138,6 +140,52 @@ export function SessionInfographicModal({
       rankingMetric
     );
   }, [session, snapshot.games, playersById, rankingMetric]);
+
+  useEffect(() => {
+    if (
+      !session ||
+      !activeRecap ||
+      isGuestMode ||
+      backfilledRecapIdRef.current === activeRecap.id
+    ) {
+      return;
+    }
+    const missingRoundProgression = activeRecap.data.games.some(
+      (g) =>
+        g.roundsCount > 0 &&
+        (!g.roundProgression || g.roundProgression.length === 0)
+    );
+    if (!missingRoundProgression) return;
+
+    const upgraded = buildSessionInfographicData(
+      session,
+      snapshot.games,
+      playersById,
+      activeRecap.defaultRankingMetric
+    );
+    const hasRoundProgression = upgraded.games.some(
+      (g) => (g.roundProgression?.length ?? 0) > 0
+    );
+    if (!hasRoundProgression) return;
+
+    backfilledRecapIdRef.current = activeRecap.id;
+    void repository
+      .shareSessionRecap({
+        data: upgraded,
+        layout: activeRecap.defaultLayout,
+        includeAllDetails: activeRecap.defaultIncludeAllDetails,
+      })
+      .catch(() => {
+        // Ignore silent upgrade failures; manual Share / Copy will surface errors if needed
+      });
+  }, [
+    session,
+    activeRecap,
+    isGuestMode,
+    snapshot.games,
+    playersById,
+    repository,
+  ]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -206,6 +254,26 @@ export function SessionInfographicModal({
     setCopiedLink(true);
     showToast("Recap link copied to clipboard.");
     window.setTimeout(() => setCopiedLink(false), 2200);
+  };
+
+  const handleCopyActiveLink = async () => {
+    if (!activeRecap || isCopyingLink || isGuestMode) return;
+    setIsCopyingLink(true);
+    try {
+      const saved = await repository.shareSessionRecap({
+        data: infographicData,
+        layout,
+        includeAllDetails,
+      });
+      await copyUrlToClipboard(buildSessionRecapUrl(saved.id));
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Could not update recap link.",
+        true
+      );
+    } finally {
+      setIsCopyingLink(false);
+    }
   };
 
   const handleShareLink = async () => {
@@ -374,7 +442,7 @@ export function SessionInfographicModal({
                 Include all details
               </div>
               <div className="text-xs text-ink-muted">
-                Tichu risk chart & head-to-head game bars
+                Tichu risk chart &amp; game progress graphs
               </div>
             </div>
             <button
@@ -481,8 +549,9 @@ export function SessionInfographicModal({
                 />
                 <button
                   type="button"
-                  onClick={() => void copyUrlToClipboard(activeRecapUrl)}
-                  className="min-h-8 px-2.5 rounded-lg bg-surface2 border border-line text-xs font-bold text-ink flex items-center gap-1 hover:bg-surface3 cursor-pointer shrink-0"
+                  disabled={isCopyingLink}
+                  onClick={() => void handleCopyActiveLink()}
+                  className="min-h-8 px-2.5 rounded-lg bg-surface2 border border-line text-xs font-bold text-ink flex items-center gap-1 hover:bg-surface3 cursor-pointer disabled:opacity-50 shrink-0"
                 >
                   {copiedLink ? (
                     <>
@@ -492,7 +561,7 @@ export function SessionInfographicModal({
                   ) : (
                     <>
                       <Copy className="w-3.5 h-3.5" />
-                      <span>Copy</span>
+                      <span>{isCopyingLink ? "Syncing..." : "Copy"}</span>
                     </>
                   )}
                 </button>
