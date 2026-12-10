@@ -253,19 +253,20 @@ function MomentumLineChart({
   if (series.length === 0 || gamesCount === 0) return null;
 
   const width = 620;
-  const height = 240;
+  const height = 236;
   const padL = 48;
-  const padR = 52;
+  const padR = 24;
   const padT = 18;
   const padB = 28;
   const innerW = width - padL - padR;
   const innerH = height - padT - padB;
+  const plotBottom = padT + innerH;
 
   const allVals = series.flatMap((s) => s.values);
-  const rawMin = Math.min(0, ...allVals);
-  const rawMax = Math.max(100, ...allVals);
+  const rawMin = allVals.length > 0 ? Math.min(0, ...allVals) : 0;
+  const rawMax = allVals.length > 0 ? Math.max(100, ...allVals) : 500;
   const span = Math.max(100, rawMax - rawMin);
-  const yMin = Math.floor((rawMin - span * 0.08) / 100) * 100;
+  const yMin = Math.floor((rawMin - span * 0.06) / 100) * 100;
   const yMax = Math.ceil((rawMax + span * 0.1) / 100) * 100;
   const ySpan = Math.max(100, yMax - yMin);
 
@@ -277,15 +278,16 @@ function MomentumLineChart({
   const yTicks = Array.from({ length: tickCount + 1 }, (_, i) =>
     Math.round(yMin + (ySpan * i) / tickCount)
   );
+  const labelStep = steps > 12 ? 3 : steps > 7 ? 2 : 1;
 
   return (
     <section className="rounded-2xl bg-surface border border-line p-4 sm:p-5 space-y-3">
       <div className="flex items-baseline justify-between gap-2">
         <h2 className="text-xs font-bold uppercase tracking-wider text-ink-faint">
-          Cumulative points momentum
+          Cumulative points
         </h2>
         <span className="text-xs text-ink-muted">
-          Across {gamesCount} game{gamesCount === 1 ? "" : "s"}
+          Game by game · {gamesCount} game{gamesCount === 1 ? "" : "s"}
         </span>
       </div>
 
@@ -308,8 +310,7 @@ function MomentumLineChart({
                   x2={width - padR}
                   y2={y}
                   stroke={isZero ? "var(--border-strong)" : "var(--border)"}
-                  strokeWidth={isZero ? 1.4 : 1}
-                  strokeDasharray={isZero ? undefined : "3 3"}
+                  strokeWidth={isZero ? 1.2 : 1}
                 />
                 <text
                   x={padL - 8}
@@ -323,60 +324,62 @@ function MomentumLineChart({
             );
           })}
 
-          {/* X-axis game labels */}
+          {/* Vertical gridlines & X-axis game labels */}
           {Array.from({ length: steps + 1 }, (_, idx) => {
             const x = xFor(idx);
+            const showLabel =
+              idx === 0 || idx === steps || idx % labelStep === 0;
             return (
-              <text
-                key={idx}
-                x={x}
-                y={height - 6}
-                textAnchor="middle"
-                className="fill-ink-faint font-mono text-[11px]"
-              >
-                {idx === 0 ? "Start" : `G${idx}`}
-              </text>
+              <g key={idx}>
+                <line
+                  x1={x}
+                  y1={padT}
+                  x2={x}
+                  y2={plotBottom}
+                  stroke="var(--border)"
+                  strokeOpacity={0.45}
+                  strokeWidth={1}
+                />
+                {showLabel && (
+                  <text
+                    x={x}
+                    y={height - 6}
+                    textAnchor="middle"
+                    className="fill-ink-faint font-mono text-[11px]"
+                  >
+                    {idx === 0 ? "Start" : `G${idx}`}
+                  </text>
+                )}
+              </g>
             );
           })}
 
-          {/* Series lines + endpoint markers */}
+          {/* Smooth cubic Bezier curves + endpoint markers */}
           {series.map((s, sIdx) => {
             const color = SERIES_COLORS[sIdx % SERIES_COLORS.length];
-            const pts = s.values.map((v, idx) => `${xFor(idx)},${yFor(v)}`).join(" ");
-            const lastVal = s.values[s.values.length - 1] ?? 0;
-            const lastX = xFor(s.values.length - 1);
-            const lastY = yFor(lastVal);
+            const pts = s.values.map((v, idx) => ({
+              x: xFor(idx),
+              y: yFor(v),
+            }));
 
             return (
               <g key={s.playerId}>
-                <polyline
-                  fill="none"
-                  stroke={color}
-                  strokeWidth={sIdx === 0 ? 3 : 2.2}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  points={pts}
-                  opacity={sIdx === 0 ? 1 : 0.88}
-                />
-                {s.values.map((v, idx) => (
-                  <circle
-                    key={idx}
-                    cx={xFor(idx)}
-                    cy={yFor(v)}
-                    r={idx === s.values.length - 1 ? 4.5 : 3}
-                    fill="var(--surface)"
+                {pts.length >= 2 && (
+                  <path
+                    d={buildSmoothSvgPath(pts)}
+                    fill="none"
                     stroke={color}
-                    strokeWidth={2.2}
+                    strokeWidth={sIdx === 0 ? 3.2 : 2.5}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
                   />
+                )}
+                {pts.map((pt, idx) => (
+                  <g key={idx}>
+                    <circle cx={pt.x} cy={pt.y} r={4.5} fill="var(--surface)" />
+                    <circle cx={pt.x} cy={pt.y} r={3.2} fill={color} />
+                  </g>
                 ))}
-                <text
-                  x={lastX + 7}
-                  y={lastY + 4}
-                  className="font-mono text-[11px] font-bold"
-                  fill={color}
-                >
-                  {lastVal}
-                </text>
               </g>
             );
           })}
@@ -384,18 +387,27 @@ function MomentumLineChart({
       </div>
 
       {/* Player color legend */}
-      <div className="flex flex-wrap gap-x-4 gap-y-1.5 pt-1 border-t border-line">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 pt-2 border-t border-line">
         {series.map((s, sIdx) => {
           const lastVal = s.values[s.values.length - 1] ?? 0;
           return (
-            <div key={s.playerId} className="flex items-center gap-1.5 text-xs">
-              <span
-                className="w-2.5 h-2.5 rounded-full shrink-0"
-                style={{ backgroundColor: SERIES_COLORS[sIdx % SERIES_COLORS.length] }}
-              />
-              <span className="font-semibold text-ink">{s.name}</span>
-              <span className="font-mono font-bold tabular-nums text-ink-muted">
-                {lastVal.toLocaleString()}
+            <div
+              key={s.playerId}
+              className="flex items-center justify-between gap-2 text-xs min-w-0"
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{
+                    backgroundColor: SERIES_COLORS[sIdx % SERIES_COLORS.length],
+                  }}
+                />
+                <span className="font-bold text-ink-muted truncate">
+                  {s.name}
+                </span>
+              </span>
+              <span className="font-mono font-bold tabular-nums text-ink shrink-0">
+                {lastVal.toLocaleString()} pts
               </span>
             </div>
           );
