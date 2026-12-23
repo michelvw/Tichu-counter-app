@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Check,
   Copy,
+  FolderKanban,
   Link2,
   LogIn,
   Radio,
@@ -11,6 +12,8 @@ import {
 } from "lucide-react";
 import { useAppContext } from "../context/AppContext";
 import { buildLiveShareUrl } from "../data/liveShareClient";
+import { collectPlayerGroupNames, Player } from "../domain/models";
+import { detectSessionGroup } from "../domain/statsCalculator";
 
 interface LiveShareDialogProps {
   open: boolean;
@@ -32,17 +35,40 @@ export function LiveShareDialog({
   } = useAppContext();
 
   const [isBusy, setIsBusy] = useState(false);
+  const [isUpdatingGroup, setIsUpdatingGroup] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const activeShare = snapshot.activeLiveShare;
   const shareUrl = activeShare ? buildLiveShareUrl(activeShare.id) : "";
 
+  const availableGroups = useMemo(
+    () => collectPlayerGroupNames(snapshot.players),
+    [snapshot.players]
+  );
+
+  const autoDetectedGroup = useMemo(() => {
+    const byId: Record<string, Player> = {};
+    for (const p of snapshot.players) byId[p.id] = p;
+    return detectSessionGroup(snapshot.activeOrPausedSession, byId);
+  }, [snapshot.players, snapshot.activeOrPausedSession]);
+
+  const [selectedGroupName, setSelectedGroupName] = useState<string>(
+    activeShare?.groupStandings?.groupName ?? autoDetectedGroup ?? ""
+  );
+
   useEffect(() => {
-    if (!open) {
+    if (open) {
+      setSelectedGroupName(
+        activeShare
+          ? activeShare.groupStandings?.groupName ?? ""
+          : autoDetectedGroup ?? ""
+      );
+    } else {
       setCopied(false);
       setIsBusy(false);
+      setIsUpdatingGroup(false);
     }
-  }, [open]);
+  }, [open, activeShare, autoDetectedGroup]);
 
   if (!open) return null;
 
@@ -53,7 +79,9 @@ export function LiveShareDialog({
     if (isBusy) return;
     setIsBusy(true);
     try {
-      await repository.startLiveShare();
+      await repository.startLiveShare(
+        selectedGroupName.trim() ? selectedGroupName.trim() : null
+      );
       showToast("Live link ready to share.");
     } catch (err) {
       showToast(
@@ -62,6 +90,32 @@ export function LiveShareDialog({
       );
     } finally {
       setIsBusy(false);
+    }
+  };
+
+  const handleChangeActiveGroup = async (nextGroup: string) => {
+    setSelectedGroupName(nextGroup);
+    if (!activeShare || isUpdatingGroup) return;
+    setIsUpdatingGroup(true);
+    try {
+      await repository.updateLiveShareGroup(
+        activeShare.id,
+        nextGroup.trim() ? nextGroup.trim() : null
+      );
+      showToast(
+        nextGroup.trim()
+          ? `Live link now includes ${nextGroup} standings.`
+          : "Group standings hidden from live link."
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : "Could not update group standings.",
+        true
+      );
+    } finally {
+      setIsUpdatingGroup(false);
     }
   };
 
@@ -253,6 +307,44 @@ export function LiveShareDialog({
               </button>
             </div>
 
+            {/* Optional Group Standings picker (active share) */}
+            {availableGroups.length > 0 && (
+              <div className="rounded-xl bg-surface2/70 border border-line p-3 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="live-share-active-group"
+                    className="text-xs font-bold text-ink flex items-center gap-1.5"
+                  >
+                    <FolderKanban className="w-3.5 h-3.5 text-brand" />
+                    <span>Group standings tab</span>
+                  </label>
+                  <span className="text-[11px] text-ink-faint">
+                    {isUpdatingGroup
+                      ? "Updating..."
+                      : `${new Date().getFullYear()} & All-Time`}
+                  </span>
+                </div>
+                <select
+                  id="live-share-active-group"
+                  disabled={isBusy || isUpdatingGroup}
+                  value={selectedGroupName}
+                  onChange={(e) => void handleChangeActiveGroup(e.target.value)}
+                  className="w-full h-10 rounded-lg bg-surface border border-line-strong px-2.5 text-xs font-semibold text-ink focus:outline-none focus:border-brand cursor-pointer"
+                >
+                  <option value="">Off — hide group standings</option>
+                  {availableGroups.map((gName) => (
+                    <option key={gName} value={gName}>
+                      {gName}
+                      {autoDetectedGroup &&
+                      autoDetectedGroup.toLowerCase() === gName.toLowerCase()
+                        ? " (auto-detected)"
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="flex flex-col sm:flex-row gap-2">
               {canNativeShare && (
                 <button
@@ -312,6 +404,42 @@ export function LiveShareDialog({
                 ? " The same link automatically continues into the next game of this session."
                 : ""}
             </p>
+
+            {availableGroups.length > 0 && (
+              <div className="rounded-xl bg-surface2/70 border border-line p-3 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="live-share-create-group"
+                    className="text-xs font-bold text-ink flex items-center gap-1.5"
+                  >
+                    <FolderKanban className="w-3.5 h-3.5 text-brand" />
+                    <span>Include group standings</span>
+                  </label>
+                  <span className="text-[11px] text-ink-faint">
+                    {new Date().getFullYear()} &amp; All-Time
+                  </span>
+                </div>
+                <select
+                  id="live-share-create-group"
+                  disabled={isBusy}
+                  value={selectedGroupName}
+                  onChange={(e) => setSelectedGroupName(e.target.value)}
+                  className="w-full h-10 rounded-lg bg-surface border border-line-strong px-2.5 text-xs font-semibold text-ink focus:outline-none focus:border-brand cursor-pointer"
+                >
+                  <option value="">Off — hide group standings</option>
+                  {availableGroups.map((gName) => (
+                    <option key={gName} value={gName}>
+                      {gName}
+                      {autoDetectedGroup &&
+                      autoDetectedGroup.toLowerCase() === gName.toLowerCase()
+                        ? " (auto-detected)"
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"

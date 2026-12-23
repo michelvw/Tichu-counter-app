@@ -224,6 +224,7 @@
         "sessionGamesPlayed": { "type": "integer", "description": "Count of finished games in the mirrored session." },
         "sessionPlayerStats": { "type": "array", "description": "Aggregated PlayerStats entries for session players (max 10)." },
         "sessionGameSummaries": { "type": "array", "description": "Summary rows for games in the mirrored session (max 200)." },
+        "groupStandings": { "type": "object", "description": "Optional group yearly and all-time player standings snapshot (up to 20 players per list)." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
       },
@@ -298,6 +299,72 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "YearlyRecap": {
+      "title": "YearlyRecap",
+      "description": "Public read-only snapshot of a calendar year's Group statistics, awards, progression, monthly cadence, partnerships, and rivalries readable by anyone with the unguessable token URL.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "description": "Firebase Auth UID of the user sharing the yearly recap." },
+        "year": { "type": "integer", "description": "Calendar year represented (2000-2100)." },
+        "scopeKey": { "type": "string", "minLength": 1, "maxLength": 40, "description": "Normalized group key or __all__." },
+        "groupName": { "type": "string", "minLength": 1, "maxLength": 60, "description": "Display name of the group or All Players." },
+        "revoked": { "type": "boolean", "description": "Terminal flag disabling public access when true." },
+        "defaultLayout": { "type": "string", "enum": ["podium", "race", "awards"] },
+        "defaultIncludeAllDetails": { "type": "boolean" },
+        "defaultRankingMetric": {
+          "type": "string",
+          "enum": ["totalPoints", "bestGameScore", "winRate", "averagePoints", "doubleWins", "grandTichuNet", "tichuNet"]
+        },
+        "dateRangeText": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "sessionsCount": { "type": "integer" },
+        "gamesPlayedCount": { "type": "integer" },
+        "totalRoundsCount": { "type": "integer" },
+        "totalDurationText": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "totalGrossPoints": { "type": "integer" },
+        "busiestMonthLabel": { "type": "string", "maxLength": 40 },
+        "playerCount": { "type": "integer" },
+        "playerNamesLine": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "players": { "type": "array", "description": "Participating players, optional avatars, and yearly PlayerStats (1-25)." },
+        "progression": { "type": "array", "description": "Cumulative session-by-session points progression for top players (max 6)." },
+        "progressionLabels": { "type": "array", "description": "X-axis date labels matching progression points (max 101)." },
+        "monthlyActivity": { "type": "array", "description": "12-month activity breakdown (Jan-Dec)." },
+        "pointSources": { "type": "object", "description": "Aggregate annual breakdown of card points, Tichu bonuses/penalties, and double wins." },
+        "awards": { "type": "array", "description": "Computed annual superlatives and awards (up to 10)." },
+        "bestPartnership": { "type": "object", "description": "Optional top annual 2-player pairing stats." },
+        "toughestPartnership": { "type": "object", "description": "Optional toughest-luck annual 2-player pairing stats." },
+        "topRivalry": { "type": "object", "description": "Optional top head-to-head opponent rivalry." },
+        "notableMoments": { "type": "array", "description": "Notable annual sessions and game records (up to 6)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "ownerUid",
+        "year",
+        "scopeKey",
+        "groupName",
+        "revoked",
+        "defaultLayout",
+        "defaultIncludeAllDetails",
+        "defaultRankingMetric",
+        "dateRangeText",
+        "sessionsCount",
+        "gamesPlayedCount",
+        "totalRoundsCount",
+        "totalDurationText",
+        "totalGrossPoints",
+        "playerCount",
+        "playerNamesLine",
+        "players",
+        "progression",
+        "progressionLabels",
+        "monthlyActivity",
+        "pointSources",
+        "awards",
+        "notableMoments",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -328,6 +395,10 @@
     "/sessionRecaps/{recapId}": {
       "schema": { "$ref": "#/entities/SessionRecap" },
       "description": "Public read-only interactive session recap shares keyed by unguessable token."
+    },
+    "/yearlyRecaps/{recapId}": {
+      "schema": { "$ref": "#/entities/YearlyRecap" },
+      "description": "Public read-only interactive Group Year in Review shares keyed by unguessable token."
     }
   }
 }

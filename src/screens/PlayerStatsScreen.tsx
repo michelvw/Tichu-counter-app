@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   Archive,
+  Calendar,
   Copy,
   FolderKanban,
   GitMerge,
@@ -19,12 +20,17 @@ import { UserAvatar } from "../components/UserAvatar";
 import { useAppContext } from "../context/AppContext";
 import {
   collectPlayerGroupNames,
-  Game,
   MAX_GROUP_NAME_LENGTH,
   normalizePlayerGroups,
+  Player,
   PlayerInvite,
+  StatsPeriod,
 } from "../domain/models";
-import { computePlayerAllTimeStats } from "../domain/statsCalculator";
+import {
+  collectAvailableYears,
+  computePlayerScopedStats,
+  sessionMatchesGroup,
+} from "../domain/statsCalculator";
 import { SummaryMetricCard } from "../utils/sessionUiHelpers";
 
 function StatDetailRow({ label, value }: { label: string; value: string }) {
@@ -38,7 +44,15 @@ function StatDetailRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function PlayerStatsScreen({ playerId }: { playerId: string }) {
+export function PlayerStatsScreen({
+  playerId,
+  initialPeriod,
+  initialGroupFilter,
+}: {
+  playerId: string;
+  initialPeriod?: StatsPeriod;
+  initialGroupFilter?: string;
+}) {
   const {
     repository,
     snapshot,
@@ -48,6 +62,18 @@ export function PlayerStatsScreen({ playerId }: { playerId: string }) {
     signInWithGoogle,
     showToast,
   } = useAppContext();
+
+  const currentCalendarYear = useMemo(() => new Date().getFullYear(), []);
+  const [selectedPeriod, setSelectedPeriod] = useState<StatsPeriod>(
+    initialPeriod ?? currentCalendarYear
+  );
+  const [selectedGroupScope, setSelectedGroupScope] = useState<string | null>(
+    initialGroupFilter &&
+      initialGroupFilter !== "__all__" &&
+      initialGroupFilter !== "__ungrouped__"
+      ? initialGroupFilter
+      : null
+  );
 
   const [showRenameDialog, setShowRenameDialog] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
@@ -73,23 +99,83 @@ export function PlayerStatsScreen({ playerId }: { playerId: string }) {
 
   const uid = repository.currentUserId;
 
-  const { player, stats, selfLinkedPlayerId } = useMemo(() => {
+  const {
+    player,
+    stats,
+    allTimeStats,
+    yearSelectorOptions,
+    previousAvailableYear,
+    selfLinkedPlayerId,
+  } = useMemo(() => {
     const p = snapshot.players.find((x) => x.id === playerId) ?? null;
-    const gamesBySession: Record<string, Game[]> = {};
+    const playersById: Record<string, Player> = {};
+    for (const pl of snapshot.players) playersById[pl.id] = pl;
+
+    const effectiveGroup =
+      p &&
+      selectedGroupScope &&
+      p.groups.some(
+        (g) => g.toLowerCase() === selectedGroupScope.toLowerCase()
+      )
+        ? selectedGroupScope
+        : null;
+
+    const gamesBySessionId: Record<string, typeof snapshot.games> = {};
     for (const g of snapshot.games) {
       if (g.sessionId) {
-        if (!gamesBySession[g.sessionId]) gamesBySession[g.sessionId] = [];
-        gamesBySession[g.sessionId].push(g);
+        (gamesBySessionId[g.sessionId] ??= []).push(g);
       }
     }
+
+    const playerSessions = p
+      ? snapshot.sessions.filter(
+          (s) =>
+            s.playerIds.includes(p.id) &&
+            (!effectiveGroup ||
+              sessionMatchesGroup(s, effectiveGroup, playersById))
+        )
+      : [];
+
+    const yearsWithData = collectAvailableYears(
+      playerSessions,
+      gamesBySessionId
+    );
+    const yearOptions = Array.from(
+      new Set<number>([currentCalendarYear, ...yearsWithData])
+    ).sort((a, b) => b - a);
+
     const st = p
-      ? computePlayerAllTimeStats(
+      ? computePlayerScopedStats(
           p,
           p.id,
           snapshot.sessions,
-          gamesBySession
+          gamesBySessionId,
+          {
+            period: selectedPeriod,
+            groupFilter: effectiveGroup ?? "__all__",
+            playersById,
+          }
         )
       : null;
+
+    const allTime = p
+      ? computePlayerScopedStats(
+          p,
+          p.id,
+          snapshot.sessions,
+          gamesBySessionId,
+          {
+            period: "allTime",
+            groupFilter: effectiveGroup ?? "__all__",
+            playersById,
+          }
+        )
+      : null;
+
+    const prevYear =
+      typeof selectedPeriod === "number"
+        ? yearsWithData.find((y) => y < selectedPeriod) ?? null
+        : yearsWithData[0] ?? null;
 
     const selfId = isGuestMode
       ? null
@@ -97,8 +183,23 @@ export function PlayerStatsScreen({ playerId }: { playerId: string }) {
           (x) => x.ownerUid === uid && x.linkedUid === uid
         )?.id ?? null;
 
-    return { player: p, stats: st, selfLinkedPlayerId: selfId };
-  }, [snapshot, playerId, isGuestMode, uid]);
+    return {
+      player: p,
+      stats: st,
+      allTimeStats: allTime,
+      yearSelectorOptions: yearOptions,
+      previousAvailableYear: prevYear,
+      selfLinkedPlayerId: selfId,
+    };
+  }, [
+    snapshot,
+    playerId,
+    isGuestMode,
+    uid,
+    selectedPeriod,
+    selectedGroupScope,
+    currentCalendarYear,
+  ]);
 
   const isHost =
     player != null &&
@@ -734,12 +835,140 @@ export function PlayerStatsScreen({ playerId }: { playerId: string }) {
                 </div>
               )}
 
+              {/* Calendar-year / All-Time & Group scope selectors */}
+              <div className="space-y-2">
+                <div
+                  className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                  role="tablist"
+                  aria-label="Filter player statistics by year"
+                >
+                  {yearSelectorOptions.map((yr) => {
+                    const isSelected = selectedPeriod === yr;
+                    return (
+                      <button
+                        key={yr}
+                        type="button"
+                        role="tab"
+                        aria-selected={isSelected}
+                        onClick={() => setSelectedPeriod(yr)}
+                        className={`min-h-10 px-3.5 rounded-xl text-xs font-bold font-mono tabular-nums border whitespace-nowrap transition-colors cursor-pointer ${
+                          isSelected
+                            ? "bg-brand text-on-brand border-brand"
+                            : "bg-surface border-line-strong text-ink-muted hover:bg-surface2 hover:text-ink"
+                        }`}
+                      >
+                        {yr}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={selectedPeriod === "allTime"}
+                    onClick={() => setSelectedPeriod("allTime")}
+                    className={`min-h-10 px-3.5 rounded-xl text-xs font-bold border whitespace-nowrap transition-colors cursor-pointer ${
+                      selectedPeriod === "allTime"
+                        ? "bg-brand text-on-brand border-brand"
+                        : "bg-surface border-line-strong text-ink-muted hover:bg-surface2 hover:text-ink"
+                    }`}
+                  >
+                    All-Time
+                  </button>
+                </div>
+
+                {player.groups.length > 0 && (
+                  <div
+                    className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                    role="tablist"
+                    aria-label="Filter player statistics by group"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={selectedGroupScope === null}
+                      onClick={() => setSelectedGroupScope(null)}
+                      className={`min-h-9 px-3 rounded-xl text-xs font-semibold border whitespace-nowrap transition-colors cursor-pointer ${
+                        selectedGroupScope === null
+                          ? "bg-surface2 text-ink border-brand"
+                          : "bg-surface border-line-strong text-ink-muted hover:bg-surface2 hover:text-ink"
+                      }`}
+                    >
+                      All sessions
+                    </button>
+                    {player.groups.map((gName) => {
+                      const isActive =
+                        selectedGroupScope?.toLowerCase() ===
+                        gName.toLowerCase();
+                      return (
+                        <button
+                          key={gName}
+                          type="button"
+                          role="tab"
+                          aria-selected={isActive}
+                          onClick={() => setSelectedGroupScope(gName)}
+                          className={`min-h-9 px-3 rounded-xl text-xs font-semibold border whitespace-nowrap transition-colors cursor-pointer ${
+                            isActive
+                              ? "bg-surface2 text-ink border-brand"
+                              : "bg-surface border-line-strong text-ink-muted hover:bg-surface2 hover:text-ink"
+                          }`}
+                        >
+                          {gName} only
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {typeof selectedPeriod === "number" &&
+                stats.gamesPlayed === 0 &&
+                (allTimeStats?.gamesPlayed ?? 0) > 0 && (
+                  <div className="rounded-2xl bg-surface border border-line px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Calendar className="w-4 h-4 text-brand shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-ink">
+                          No games recorded in {selectedPeriod}
+                        </div>
+                        <p className="text-xs text-ink-muted">
+                          Switch to a previous year or All-Time to view past
+                          results.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {previousAvailableYear != null && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedPeriod(previousAvailableYear)
+                          }
+                          className="min-h-10 px-3 rounded-xl bg-brand text-on-brand text-xs font-bold hover:bg-brand-strong cursor-pointer transition-colors"
+                        >
+                          View {previousAvailableYear}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPeriod("allTime")}
+                        className="min-h-10 px-3 rounded-xl border border-line-strong text-ink text-xs font-semibold hover:bg-surface2 cursor-pointer transition-colors"
+                      >
+                        All-Time
+                      </button>
+                    </div>
+                  </div>
+                )}
+
               {/* Win rate hero card */}
               <div className="rounded-2xl bg-surface border border-line overflow-hidden">
                 <div className="h-1 w-full bg-brand" />
                 <div className="p-5 flex flex-col items-center text-center gap-1">
                   <span className="text-[11px] font-bold tracking-wider uppercase text-ink-faint">
-                    WIN RATE
+                    WIN RATE ·{" "}
+                    {selectedPeriod === "allTime"
+                      ? "ALL-TIME"
+                      : selectedPeriod}
+                    {selectedGroupScope ? ` · ${selectedGroupScope}` : ""}
                   </span>
                   <span className="font-mono text-4xl font-extrabold text-brand tabular-nums">
                     {stats.winPct % 1 === 0

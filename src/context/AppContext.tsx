@@ -25,6 +25,7 @@ import {
   INITIAL_DRAFT,
   RoundRecord,
   ScoreboardDraft,
+  StatsPeriod,
 } from "../domain/models";
 
 export type MainTab = "scoreboard" | "sessions" | "players";
@@ -36,7 +37,12 @@ export type AppRoute =
   | { name: "profile" }
   | { name: "sessionDetails"; sessionId?: string }
   | { name: "sessionHistory" }
-  | { name: "playerStats"; playerId: string };
+  | {
+      name: "playerStats";
+      playerId: string;
+      initialPeriod?: StatsPeriod;
+      initialGroupFilter?: string;
+    };
 
 export interface ScoreboardUndoSnapshot {
   gameId: string;

@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  Calendar,
   ChevronDown,
   ChevronUp,
   FolderKanban,
   GitMerge,
   Link,
+  Sparkles,
   Trash2,
   UserPlus,
 } from "lucide-react";
@@ -13,14 +15,20 @@ import { TichuTopBar, TopBarLabeledAction } from "../components/LayoutShell";
 import { ManageGroupsDialog } from "../components/ManageGroupsDialog";
 import { RankingLeaderboardCard } from "../components/RankingLeaderboardCard";
 import { UserAvatar } from "../components/UserAvatar";
+import { YearlyInfographicModal } from "../components/YearlyInfographicModal";
 import { useAppContext } from "../context/AppContext";
 import {
   collectPlayerGroupNames,
-  Game,
   Player,
   PlayerStats,
+  StatsPeriod,
 } from "../domain/models";
-import { computePlayerAllTimeStats, rankPlayers } from "../domain/statsCalculator";
+import {
+  collectAvailableYears,
+  computePlayerScopedStats,
+  rankPlayers,
+  sessionMatchesGroup,
+} from "../domain/statsCalculator";
 
 interface DuplicateGroup {
   key: string;
@@ -55,6 +63,10 @@ export function PlayersScreen() {
   const [showGroupsDialog, setShowGroupsDialog] = useState(false);
   const [selectedGroupFilter, setSelectedGroupFilter] =
     useState<string>("__all__");
+  const currentCalendarYear = useMemo(() => new Date().getFullYear(), []);
+  const [selectedPeriod, setSelectedPeriod] =
+    useState<StatsPeriod>(currentCalendarYear);
+  const [showYearReviewModal, setShowYearReviewModal] = useState(false);
 
   const uid = repository.currentUserId;
 
@@ -91,104 +103,178 @@ export function PlayersScreen() {
     }
   }, [selectedGroupFilter, groupNames, ungroupedActiveCount]);
 
-  const { rankedActivePlayers, archivedPlayers, playersById, duplicateGroups } =
-    useMemo(() => {
-      const gamesBySession: Record<string, Game[]> = {};
-      for (const g of snapshot.games) {
-        if (g.sessionId) {
-          if (!gamesBySession[g.sessionId]) gamesBySession[g.sessionId] = [];
-          gamesBySession[g.sessionId].push(g);
-        }
-      }
+  const {
+    rankedActivePlayers,
+    archivedPlayers,
+    playersById,
+    duplicateGroups,
+    availableYears,
+    yearSelectorOptions,
+    hasPeriodGames,
+    previousAvailableYear,
+    allTimeGamesCount,
+  } = useMemo(() => {
+    const byId: Record<string, Player> = {};
+    for (const p of snapshot.players) byId[p.id] = p;
 
-      const statsByPlayerId: Record<string, PlayerStats> = {};
-      for (const p of snapshot.players) {
-        statsByPlayerId[p.id] = computePlayerAllTimeStats(
-          p,
-          p.id,
-          snapshot.sessions,
-          gamesBySession
-        );
-      }
+    const groupScopeName =
+      selectedGroupFilter !== "__all__" &&
+      selectedGroupFilter !== "__ungrouped__"
+        ? selectedGroupFilter
+        : null;
 
-      const filteredActive = snapshot.players.filter((p) => {
-        if (!p.active) return false;
-        if (selectedGroupFilter === "__all__") return true;
-        if (selectedGroupFilter === "__ungrouped__") {
-          return p.groups.length === 0;
+    const gamesBySessionId: Record<string, typeof snapshot.games> = {};
+    for (const g of snapshot.games) {
+      if (g.sessionId) {
+        (gamesBySessionId[g.sessionId] ??= []).push(g);
+      }
+    }
+
+    const scopedSessions = groupScopeName
+      ? snapshot.sessions.filter((s) =>
+          sessionMatchesGroup(s, groupScopeName, byId)
+        )
+      : snapshot.sessions;
+    const scopedSessionIds = new Set(scopedSessions.map((s) => s.id));
+    const scopedGames = snapshot.games.filter(
+      (g) => g.sessionId != null && scopedSessionIds.has(g.sessionId)
+    );
+
+    const yearsWithData = collectAvailableYears(
+      scopedSessions,
+      gamesBySessionId
+    );
+    const yearOptionsSet = new Set<number>([
+      currentCalendarYear,
+      ...yearsWithData,
+    ]);
+    const yearOptions = Array.from(yearOptionsSet).sort((a, b) => b - a);
+
+    const statsByPlayerId: Record<string, PlayerStats> = {};
+    for (const p of snapshot.players) {
+      statsByPlayerId[p.id] = computePlayerScopedStats(
+        p,
+        p.id,
+        snapshot.sessions,
+        gamesBySessionId,
+        {
+          period: selectedPeriod,
+          groupFilter: groupScopeName ?? "__all__",
+          playersById: byId,
         }
-        const key = selectedGroupFilter.toLowerCase();
-        return p.groups.some((g) => g.toLowerCase() === key);
+      );
+    }
+
+    const filteredActive = snapshot.players.filter((p) => {
+      if (!p.active) return false;
+      if (selectedGroupFilter === "__all__") return true;
+      if (selectedGroupFilter === "__ungrouped__") {
+        return p.groups.length === 0;
+      }
+      const key = selectedGroupFilter.toLowerCase();
+      return p.groups.some((g) => g.toLowerCase() === key);
+    });
+
+    const activeWithStats: [Player, PlayerStats][] = filteredActive.map(
+      (p) => [p, statsByPlayerId[p.id]]
+    );
+
+    const ranked = rankPlayers(
+      activeWithStats,
+      snapshot.preferences.playersRankingSort
+    );
+    const archived = snapshot.players
+      .filter((p) => !p.active)
+      .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+
+    const allTimeStatsById: Record<string, PlayerStats> = {};
+    for (const p of snapshot.players) {
+      allTimeStatsById[p.id] = computePlayerScopedStats(
+        p,
+        p.id,
+        snapshot.sessions,
+        gamesBySessionId,
+        { period: "allTime" }
+      );
+    }
+
+    const ownedGroups = new Map<string, Player[]>();
+    for (const p of snapshot.players) {
+      if (p.ownerUid && p.ownerUid !== uid) continue;
+      const key = p.name.trim().toLowerCase();
+      if (!key) continue;
+      const list = ownedGroups.get(key) ?? [];
+      list.push(p);
+      ownedGroups.set(key, list);
+    }
+
+    const dupGroups: DuplicateGroup[] = [];
+    for (const [key, group] of ownedGroups.entries()) {
+      if (group.length < 2) continue;
+      const sorted = [...group].sort((a, b) => {
+        const aOtherLink = a.linkedUid && a.linkedUid !== uid ? 1 : 0;
+        const bOtherLink = b.linkedUid && b.linkedUid !== uid ? 1 : 0;
+        if (aOtherLink !== bOtherLink) return bOtherLink - aOtherLink;
+        const aSelfLink = a.linkedUid === uid ? 1 : 0;
+        const bSelfLink = b.linkedUid === uid ? 1 : 0;
+        if (aSelfLink !== bSelfLink) return bSelfLink - aSelfLink;
+        if (a.active !== b.active) return a.active ? -1 : 1;
+        const aGames = allTimeStatsById[a.id]?.gamesPlayed ?? 0;
+        const bGames = allTimeStatsById[b.id]?.gamesPlayed ?? 0;
+        if (aGames !== bGames) return bGames - aGames;
+        return a.createdAt - b.createdAt;
       });
 
-      const activeWithStats: [Player, PlayerStats][] = filteredActive.map(
-        (p) => [p, statsByPlayerId[p.id]]
-      );
+      const target = sorted[0];
+      const mergeableDups = sorted.slice(1).filter((dup) => {
+        if (dup.linkedUid && dup.linkedUid !== uid) return false;
+        const sameSession = snapshot.sessions.some(
+          (s) => s.playerIds.includes(dup.id) && s.playerIds.includes(target.id)
+        );
+        return !sameSession;
+      });
 
-      const ranked = rankPlayers(
-        activeWithStats,
-        snapshot.preferences.playersRankingSort
-      );
-      const archived = snapshot.players
-        .filter((p) => !p.active)
-        .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
-
-      const byId: Record<string, Player> = {};
-      for (const p of snapshot.players) byId[p.id] = p;
-
-      const ownedGroups = new Map<string, Player[]>();
-      for (const p of snapshot.players) {
-        if (p.ownerUid && p.ownerUid !== uid) continue;
-        const key = p.name.trim().toLowerCase();
-        if (!key) continue;
-        const list = ownedGroups.get(key) ?? [];
-        list.push(p);
-        ownedGroups.set(key, list);
-      }
-
-      const dupGroups: DuplicateGroup[] = [];
-      for (const [key, group] of ownedGroups.entries()) {
-        if (group.length < 2) continue;
-        const sorted = [...group].sort((a, b) => {
-          const aOtherLink = a.linkedUid && a.linkedUid !== uid ? 1 : 0;
-          const bOtherLink = b.linkedUid && b.linkedUid !== uid ? 1 : 0;
-          if (aOtherLink !== bOtherLink) return bOtherLink - aOtherLink;
-          const aSelfLink = a.linkedUid === uid ? 1 : 0;
-          const bSelfLink = b.linkedUid === uid ? 1 : 0;
-          if (aSelfLink !== bSelfLink) return bSelfLink - aSelfLink;
-          if (a.active !== b.active) return a.active ? -1 : 1;
-          const aGames = statsByPlayerId[a.id]?.gamesPlayed ?? 0;
-          const bGames = statsByPlayerId[b.id]?.gamesPlayed ?? 0;
-          if (aGames !== bGames) return bGames - aGames;
-          return a.createdAt - b.createdAt;
+      if (mergeableDups.length > 0) {
+        dupGroups.push({
+          key,
+          displayName: target.name,
+          target,
+          duplicates: mergeableDups,
         });
-
-        const target = sorted[0];
-        const mergeableDups = sorted.slice(1).filter((dup) => {
-          if (dup.linkedUid && dup.linkedUid !== uid) return false;
-          const sameSession = snapshot.sessions.some(
-            (s) => s.playerIds.includes(dup.id) && s.playerIds.includes(target.id)
-          );
-          return !sameSession;
-        });
-
-        if (mergeableDups.length > 0) {
-          dupGroups.push({
-            key,
-            displayName: target.name,
-            target,
-            duplicates: mergeableDups,
-          });
-        }
       }
+    }
 
-      return {
-        rankedActivePlayers: ranked,
-        archivedPlayers: archived,
-        playersById: byId,
-        duplicateGroups: dupGroups,
-      };
-    }, [snapshot, uid, selectedGroupFilter]);
+    const anyPeriodGames = ranked.some((r) => r.stats.gamesPlayed > 0);
+    const prevYear =
+      typeof selectedPeriod === "number"
+        ? yearsWithData.find((y) => y < selectedPeriod) ?? null
+        : yearsWithData[0] ?? null;
+    const totalFinishedScoped = scopedGames.filter(
+      (g) => g.winner != null
+    ).length;
+
+    return {
+      rankedActivePlayers: ranked,
+      archivedPlayers: archived,
+      playersById: byId,
+      duplicateGroups: dupGroups,
+      availableYears: yearsWithData,
+      yearSelectorOptions: yearOptions,
+      hasPeriodGames: anyPeriodGames,
+      previousAvailableYear: prevYear,
+      allTimeGamesCount: totalFinishedScoped,
+    };
+  }, [snapshot, uid, selectedGroupFilter, selectedPeriod, currentCalendarYear]);
+
+  useEffect(() => {
+    if (
+      typeof selectedPeriod === "number" &&
+      selectedPeriod !== currentCalendarYear &&
+      !availableYears.includes(selectedPeriod)
+    ) {
+      setSelectedPeriod(currentCalendarYear);
+    }
+  }, [selectedPeriod, availableYears, currentCalendarYear]);
 
   const activeGroupForNewPlayer =
     selectedGroupFilter !== "__all__" &&
@@ -459,6 +545,18 @@ export function PlayersScreen() {
         onDismiss={() => setShowGroupsDialog(false)}
       />
 
+      {showYearReviewModal && (
+        <YearlyInfographicModal
+          initialYear={
+            typeof selectedPeriod === "number"
+              ? selectedPeriod
+              : availableYears[0] ?? currentCalendarYear
+          }
+          initialGroupName={activeGroupForNewPlayer}
+          onClose={() => setShowYearReviewModal(false)}
+        />
+      )}
+
       <TichuTopBar
         title="Players"
         trailingActions={
@@ -617,13 +715,114 @@ export function PlayersScreen() {
             </div>
           )}
 
+          {/* Calendar-year / All-Time selector + Year in Review trigger */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+              role="tablist"
+              aria-label="Filter statistics by calendar year"
+            >
+              {yearSelectorOptions.map((yr) => {
+                const isSelected = selectedPeriod === yr;
+                return (
+                  <button
+                    key={yr}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => setSelectedPeriod(yr)}
+                    className={`min-h-10 px-3.5 rounded-xl text-xs font-bold font-mono tabular-nums border whitespace-nowrap transition-colors cursor-pointer ${
+                      isSelected
+                        ? "bg-brand text-on-brand border-brand"
+                        : "bg-surface border-line-strong text-ink-muted hover:bg-surface2 hover:text-ink"
+                    }`}
+                  >
+                    {yr}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedPeriod === "allTime"}
+                onClick={() => setSelectedPeriod("allTime")}
+                className={`min-h-10 px-3.5 rounded-xl text-xs font-bold border whitespace-nowrap transition-colors cursor-pointer ${
+                  selectedPeriod === "allTime"
+                    ? "bg-brand text-on-brand border-brand"
+                    : "bg-surface border-line-strong text-ink-muted hover:bg-surface2 hover:text-ink"
+                }`}
+              >
+                All-Time
+              </button>
+            </div>
+
+            {availableYears.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowYearReviewModal(true)}
+                className="min-h-10 px-3.5 rounded-xl border border-brand/40 bg-brand/8 text-brand text-xs font-bold flex items-center gap-1.5 hover:bg-brand/15 whitespace-nowrap cursor-pointer transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {typeof selectedPeriod === "number"
+                    ? `${selectedPeriod} Year in Review`
+                    : "Year in Review"}
+                </span>
+              </button>
+            )}
+          </div>
+
+          {typeof selectedPeriod === "number" &&
+            !hasPeriodGames &&
+            allTimeGamesCount > 0 && (
+              <div className="rounded-2xl bg-surface border border-line px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Calendar className="w-4 h-4 text-brand shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-ink">
+                      Fresh start for {selectedPeriod}
+                    </div>
+                    <p className="text-xs text-ink-muted leading-relaxed">
+                      No finished{" "}
+                      {activeGroupForNewPlayer
+                        ? `${activeGroupForNewPlayer} `
+                        : ""}
+                      games recorded in {selectedPeriod} yet.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {previousAvailableYear != null && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPeriod(previousAvailableYear)}
+                      className="min-h-10 px-3 rounded-xl bg-brand text-on-brand text-xs font-bold hover:bg-brand-strong cursor-pointer transition-colors"
+                    >
+                      View {previousAvailableYear}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPeriod("allTime")}
+                    className="min-h-10 px-3 rounded-xl border border-line-strong text-ink text-xs font-semibold hover:bg-surface2 cursor-pointer transition-colors"
+                  >
+                    All-Time
+                  </button>
+                </div>
+              </div>
+            )}
+
           <RankingLeaderboardCard
             title={
-              activeGroupForNewPlayer
-                ? `${activeGroupForNewPlayer} leaderboard`
-                : selectedGroupFilter === "__ungrouped__"
-                  ? "Ungrouped players"
-                  : "Player leaderboard"
+              `${
+                activeGroupForNewPlayer
+                  ? activeGroupForNewPlayer
+                  : selectedGroupFilter === "__ungrouped__"
+                    ? "Ungrouped players"
+                    : "Player leaderboard"
+              } · ${
+                selectedPeriod === "allTime" ? "All-Time" : selectedPeriod
+              }`
             }
             rankings={rankedActivePlayers}
             selectedMetric={snapshot.preferences.playersRankingSort}
@@ -631,7 +830,12 @@ export function PlayersScreen() {
               void repository.setPlayersRankingSort(metric)
             }
             onPlayerClick={(playerId) =>
-              navigate({ name: "playerStats", playerId })
+              navigate({
+                name: "playerStats",
+                playerId,
+                initialPeriod: selectedPeriod,
+                initialGroupFilter: selectedGroupFilter,
+              })
             }
             emptyText={
               isGuestMode

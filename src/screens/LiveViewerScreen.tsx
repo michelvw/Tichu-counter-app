@@ -11,6 +11,7 @@ import {
   Radio,
   Share2,
   Trophy,
+  Users,
 } from "lucide-react";
 import { EmptyStateCard } from "../components/EmptyStateCard";
 import { TichuTopBar, TopBarLabeledAction } from "../components/LayoutShell";
@@ -52,7 +53,7 @@ import {
 } from "../domain/statsCalculator";
 import { SummaryMetricCard } from "../utils/sessionUiHelpers";
 
-type ViewerTab = "scoreboard" | "chart" | "rounds" | "session";
+type ViewerTab = "scoreboard" | "chart" | "rounds" | "session" | "standings";
 
 const TEAM_TEXT_CLASSES = ["text-team-a", "text-team-b", "text-team-c"] as const;
 const TEAM_TOP_CLASSES = ["bg-team-a", "bg-team-b", "bg-team-c"] as const;
@@ -120,6 +121,11 @@ export function LiveViewerScreen({
   const [chipsVisible, setChipsVisible] = useState(true);
   const [sessionSort, setSessionSort] =
     useState<RankingMetricId>("totalPoints");
+  const [standingsPeriod, setStandingsPeriod] = useState<"year" | "allTime">(
+    "year"
+  );
+  const [standingsSort, setStandingsSort] =
+    useState<RankingMetricId>("totalPoints");
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -130,9 +136,13 @@ export function LiveViewerScreen({
 
   const share = loadState.kind === "ready" ? loadState.share : null;
   const hasSessionTab = Boolean(share?.sessionId);
+  const hasStandingsTab = Boolean(share?.groupStandings);
 
   useEffect(() => {
     if (viewTab === "session" && share && !share.sessionId) {
+      setViewTab("scoreboard");
+    }
+    if (viewTab === "standings" && share && !share.groupStandings) {
       setViewTab("scoreboard");
     }
   }, [viewTab, share]);
@@ -453,6 +463,49 @@ export function LiveViewerScreen({
     };
   }, [share, sessionSort, nowMs]);
 
+  const groupStandingsDerived = useMemo(() => {
+    const gs = share?.groupStandings;
+    if (!share || !gs) return null;
+
+    const toRankings = (
+      entries: typeof gs.yearStats
+    ) =>
+      rankPlayers(
+        entries.map((entry): [Player, PlayerStats] => [
+          {
+            id: entry.playerId,
+            name: entry.playerName,
+            active: true,
+            createdAt: 0,
+            statsResetAt: null,
+            ownerUid: share.ownerUid,
+            linkedUid: null,
+            linkedLabel: null,
+            groups: [gs.groupName],
+            avatarUrl: null,
+          },
+          entry.stats,
+        ]),
+        standingsSort
+      );
+
+    const yearRankings = toRankings(gs.yearStats);
+    const allTimeRankings = toRankings(gs.allTimeStats);
+    const yearHasGames = yearRankings.some((r) => r.stats.gamesPlayed > 0);
+    const allTimeHasGames = allTimeRankings.some(
+      (r) => r.stats.gamesPlayed > 0
+    );
+
+    return {
+      groupName: gs.groupName,
+      year: gs.year,
+      yearRankings,
+      allTimeRankings,
+      yearHasGames,
+      allTimeHasGames,
+    };
+  }, [share, standingsSort]);
+
   const ratioA = derived ? Math.max(0, Math.min(1, derived.scoreA / derived.goal)) : 0;
   const ratioB = derived ? Math.max(0, Math.min(1, derived.scoreB / derived.goal)) : 0;
   const remainingA = derived ? Math.max(0, derived.goal - derived.scoreA) : 0;
@@ -581,7 +634,11 @@ export function LiveViewerScreen({
           <div className="px-3 pt-3 sm:px-5 flex justify-center">
             <div
               className={`w-full max-w-[680px] rounded-xl bg-surface border border-line p-1 grid gap-1 ${
-                hasSessionTab ? "grid-cols-4" : "grid-cols-3"
+                hasSessionTab && hasStandingsTab
+                  ? "grid-cols-5"
+                  : hasSessionTab || hasStandingsTab
+                    ? "grid-cols-4"
+                    : "grid-cols-3"
               }`}
             >
               <button
@@ -594,7 +651,7 @@ export function LiveViewerScreen({
                 }`}
               >
                 <Radio className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                <span className="truncate">Scoreboard</span>
+                <span className="truncate">Score</span>
               </button>
               <button
                 type="button"
@@ -632,6 +689,20 @@ export function LiveViewerScreen({
                 >
                   <BarChart3 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                   <span className="truncate">Session</span>
+                </button>
+              )}
+              {hasStandingsTab && (
+                <button
+                  type="button"
+                  onClick={() => setViewTab("standings")}
+                  className={`min-h-10 px-1.5 rounded-lg text-[11px] sm:text-sm font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition-colors cursor-pointer ${
+                    viewTab === "standings"
+                      ? "bg-brand text-on-brand"
+                      : "text-ink-muted hover:bg-surface2"
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                  <span className="truncate">Group</span>
                 </button>
               )}
             </div>
@@ -1184,6 +1255,92 @@ export function LiveViewerScreen({
                     </div>
                   </div>
                 )}
+              </div>
+            )}
+            {viewTab === "standings" && groupStandingsDerived && (
+              <div className="w-full max-w-[680px] space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-ink-faint">
+                      Group standings
+                    </div>
+                    <h2 className="text-lg font-extrabold text-ink truncate">
+                      {groupStandingsDerived.groupName}
+                    </h2>
+                  </div>
+
+                  <div
+                    className="rounded-xl bg-surface border border-line p-1 flex items-center gap-1"
+                    role="tablist"
+                    aria-label="Standings period"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={standingsPeriod === "year"}
+                      onClick={() => setStandingsPeriod("year")}
+                      className={`min-h-9 px-3.5 rounded-lg text-xs font-bold font-mono tabular-nums transition-colors cursor-pointer ${
+                        standingsPeriod === "year"
+                          ? "bg-brand text-on-brand"
+                          : "text-ink-muted hover:bg-surface2"
+                      }`}
+                    >
+                      {groupStandingsDerived.year}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={standingsPeriod === "allTime"}
+                      onClick={() => setStandingsPeriod("allTime")}
+                      className={`min-h-9 px-3.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                        standingsPeriod === "allTime"
+                          ? "bg-brand text-on-brand"
+                          : "text-ink-muted hover:bg-surface2"
+                      }`}
+                    >
+                      All-Time
+                    </button>
+                  </div>
+                </div>
+
+                {standingsPeriod === "year" &&
+                  !groupStandingsDerived.yearHasGames &&
+                  groupStandingsDerived.allTimeHasGames && (
+                    <div className="rounded-2xl bg-surface border border-line px-4 py-3 flex items-center justify-between gap-3">
+                      <p className="text-xs text-ink-muted">
+                        No finished {groupStandingsDerived.groupName} games
+                        recorded in {groupStandingsDerived.year} yet.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setStandingsPeriod("allTime")}
+                        className="min-h-9 px-3 rounded-xl bg-brand text-on-brand text-xs font-bold shrink-0 cursor-pointer"
+                      >
+                        View All-Time
+                      </button>
+                    </div>
+                  )}
+
+                <RankingLeaderboardCard
+                  title={`${groupStandingsDerived.groupName} · ${
+                    standingsPeriod === "year"
+                      ? groupStandingsDerived.year
+                      : "All-Time"
+                  }`}
+                  rankings={
+                    standingsPeriod === "year"
+                      ? groupStandingsDerived.yearRankings
+                      : groupStandingsDerived.allTimeRankings
+                  }
+                  selectedMetric={standingsSort}
+                  onSelectMetric={setStandingsSort}
+                  emptyText={`No ${groupStandingsDerived.groupName} statistics recorded yet.`}
+                />
+
+                <p className="text-xs text-ink-faint text-center">
+                  Counts sessions played by {groupStandingsDerived.groupName} ·
+                  Updates automatically when games finish.
+                </p>
               </div>
             )}
           </main>

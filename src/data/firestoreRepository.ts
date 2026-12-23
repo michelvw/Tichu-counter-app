@@ -38,6 +38,7 @@ import {
   Lineup,
   LiveShare,
   LiveShareGameSummary,
+  LiveShareGroupStandings,
   LiveSharePlayerStat,
   MAX_GROUP_NAME_LENGTH,
   MAX_PROFILE_BIO_LENGTH,
@@ -56,6 +57,7 @@ import {
   TichuCall,
   TICHU_CALL_META,
   UserProfile,
+  YearlyLayoutId,
 } from "../domain/models";
 import {
   applyRoundToThreeTeamTotals,
@@ -66,7 +68,15 @@ import {
   SessionInfographicData,
   SessionRecapShare,
 } from "../domain/sessionInfographicStats";
-import { computePlayerSessionStats } from "../domain/statsCalculator";
+import {
+  YearlyInfographicData,
+  YearlyRecapShare,
+} from "../domain/yearlyInfographicStats";
+import {
+  computePlayerScopedStats,
+  computePlayerSessionStats,
+  detectSessionGroup,
+} from "../domain/statsCalculator";
 import { formatSessionGameSummary } from "../utils/sessionUiHelpers";
 import { decodeWithPreview, encodeBackup } from "./backupSerializer";
 import { auth, db } from "./firebaseClient";
@@ -83,6 +93,7 @@ import {
   gameToCreateMap,
   isValidDocId,
   liveShareFromSnapshot,
+  liveShareGroupStandingsToMap,
   liveShareToCreateMap,
   liveShareToUpdateMap,
   participantUidsFor,
@@ -103,6 +114,9 @@ import {
   sessionToCreateMap,
   userProfileFromSnapshot,
   userSettingsToCreateMap,
+  yearlyRecapFromSnapshot,
+  yearlyRecapToCreateMap,
+  yearlyRecapToUpdateMap,
 } from "./firestoreMapper";
 import { clearLocalGuestTables, readLocalGuestTables } from "./localRepository";
 import { preferencesStore } from "./preferencesStore";
@@ -158,6 +172,20 @@ function newSessionRecapToken(): string {
   return `recap_${suffix}`;
 }
 
+function newYearlyRecapToken(): string {
+  const chars =
+    "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  const bytes = new Uint8Array(18);
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 18; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  let suffix = "";
+  for (let i = 0; i < 18; i++) suffix += chars[bytes[i] % chars.length];
+  return `yr_${suffix}`;
+}
+
 function mapsEqual(a: Record<string, string>, b: Record<string, string>): boolean {
   const keysA = Object.keys(a);
   const keysB = Object.keys(b);
@@ -188,6 +216,7 @@ export class FirestoreTichuRepository implements TichuRepository {
   private games: Game[] = [];
   private liveShares: LiveShare[] = [];
   private sessionRecaps: SessionRecapShare[] = [];
+  private yearlyRecaps: YearlyRecapShare[] = [];
   private streamError: string | null = null;
   private pendingGuestMerge: PendingGuestData | null = null;
   private localThemeOverride: ThemeMode | null = null;
@@ -233,6 +262,10 @@ export class FirestoreTichuRepository implements TichuRepository {
 
   private get sessionRecapsCol() {
     return collection(db, "sessionRecaps");
+  }
+
+  private get yearlyRecapsCol() {
+    return collection(db, "yearlyRecaps");
   }
 
   private requireUserId(): string {
@@ -359,6 +392,21 @@ export class FirestoreTichuRepository implements TichuRepository {
         },
         (error) =>
           this.handleStreamFailure(error, OperationType.LIST, "sessionRecaps")
+      )
+    );
+
+    this.unsubs.push(
+      onSnapshot(
+        query(this.yearlyRecapsCol, where("ownerUid", "==", uid)),
+        (snap) => {
+          this.yearlyRecaps = snap.docs
+            .map((d) => yearlyRecapFromSnapshot(d))
+            .filter((r): r is YearlyRecapShare => r !== null && !r.revoked)
+            .sort((a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0));
+          this.emit();
+        },
+        (error) =>
+          this.handleStreamFailure(error, OperationType.LIST, "yearlyRecaps")
       )
     );
   }
@@ -488,6 +536,7 @@ export class FirestoreTichuRepository implements TichuRepository {
       activeQuickGame,
       activeLiveShare,
       sessionRecaps: this.sessionRecaps,
+      yearlyRecaps: this.yearlyRecaps,
       streamError: this.streamError,
       pendingGuestMerge: this.pendingGuestMerge,
     };
@@ -519,13 +568,104 @@ export class FirestoreTichuRepository implements TichuRepository {
 
   // ---- Live Link Sharing ----
 
+  private buildGroupStandings(
+    groupName: string | null,
+    playersById: Record<string, Player>,
+    updatedGame?: Game
+  ): LiveShareGroupStandings | null {
+    const trimmed = groupName?.trim();
+    if (!trimmed) return null;
+    const key = trimmed.toLowerCase();
+
+    const groupPlayers = this.players.filter((p) =>
+      p.groups.some((g) => g.trim().toLowerCase() === key)
+    );
+    if (groupPlayers.length === 0) return null;
+
+    const allGames = updatedGame
+      ? [
+          ...this.games.filter((g) => g.id !== updatedGame.id),
+          updatedGame,
+        ]
+      : this.games;
+
+    const gamesBySessionId: Record<string, Game[]> = {};
+    for (const g of allGames) {
+      if (g.sessionId) {
+        (gamesBySessionId[g.sessionId] ??= []).push(g);
+      }
+    }
+
+    const currentYear = new Date().getFullYear();
+
+    const withStats = groupPlayers.map((p) => {
+      const yearStat = computePlayerScopedStats(
+        p,
+        p.id,
+        this.sessions,
+        gamesBySessionId,
+        {
+          period: currentYear,
+          groupFilter: trimmed,
+          playersById,
+        }
+      );
+      const allTimeStat = computePlayerScopedStats(
+        p,
+        p.id,
+        this.sessions,
+        gamesBySessionId,
+        {
+          period: "allTime",
+          groupFilter: trimmed,
+          playersById,
+        }
+      );
+      return { player: p, yearStat, allTimeStat };
+    });
+
+    const eligible = withStats.filter(
+      (entry) => entry.player.active || entry.allTimeStat.gamesPlayed > 0
+    );
+
+    const toStatList = (
+      mode: "year" | "allTime"
+    ): LiveSharePlayerStat[] =>
+      [...eligible]
+        .sort((a, b) => {
+          const sa = mode === "year" ? a.yearStat : a.allTimeStat;
+          const sb = mode === "year" ? b.yearStat : b.allTimeStat;
+          if (sb.totalPoints !== sa.totalPoints) {
+            return sb.totalPoints - sa.totalPoints;
+          }
+          if (sb.gamesPlayed !== sa.gamesPlayed) {
+            return sb.gamesPlayed - sa.gamesPlayed;
+          }
+          return a.player.name.localeCompare(b.player.name);
+        })
+        .slice(0, 20)
+        .map((entry) => ({
+          playerId: entry.player.id,
+          playerName: entry.player.name.slice(0, 60),
+          stats: mode === "year" ? entry.yearStat : entry.allTimeStat,
+        }));
+
+    return {
+      groupName: trimmed.slice(0, 40),
+      year: currentYear,
+      yearStats: toStatList("year"),
+      allTimeStats: toStatList("allTime"),
+    };
+  }
+
   private buildLiveShareModel(
     shareId: string,
     game: Game,
     session: Session | null,
     sessionGames: Game[],
     playersById: Record<string, Player>,
-    existingExpiresAtMs?: number
+    existingExpiresAtMs?: number,
+    groupStandings?: LiveShareGroupStandings | null
   ): LiveShare {
     const uid = this.currentUserId;
     const playerName = (id: string) =>
@@ -663,10 +803,11 @@ export class FirestoreTichuRepository implements TichuRepository {
       sessionGamesPlayed,
       sessionPlayerStats,
       sessionGameSummaries,
+      groupStandings: groupStandings ?? null,
     };
   }
 
-  async startLiveShare(): Promise<LiveShare> {
+  async startLiveShare(groupName?: string | null): Promise<LiveShare> {
     const uid = this.requireUserId();
     await this.initialize();
     let path = "liveShares";
@@ -714,6 +855,19 @@ export class FirestoreTichuRepository implements TichuRepository {
             : s.sessionId == null && s.gameId === targetGame!.id)
       );
 
+      const resolvedGroupName =
+        groupName !== undefined
+          ? groupName
+          : existing
+            ? existing.groupStandings?.groupName ?? null
+            : detectSessionGroup(ownedSession, playersById);
+
+      const groupStandings = this.buildGroupStandings(
+        resolvedGroupName,
+        playersById,
+        targetGame
+      );
+
       if (existing) {
         path = `liveShares/${existing.id}`;
         const updated = this.buildLiveShareModel(
@@ -722,7 +876,8 @@ export class FirestoreTichuRepository implements TichuRepository {
           ownedSession,
           sessionGames,
           playersById,
-          existing.expiresAtMs
+          existing.expiresAtMs,
+          groupStandings
         );
         await updateDoc(
           doc(this.liveSharesCol, existing.id),
@@ -738,13 +893,50 @@ export class FirestoreTichuRepository implements TichuRepository {
         targetGame,
         ownedSession,
         sessionGames,
-        playersById
+        playersById,
+        undefined,
+        groupStandings
       );
       await setDoc(doc(this.liveSharesCol, token), liveShareToCreateMap(created));
       return created;
     } catch (error) {
       if (isPermissionDeniedError(error)) {
         handleFirestoreError(error, OperationType.WRITE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async updateLiveShareGroup(
+    shareId: string,
+    groupName: string | null
+  ): Promise<LiveShare> {
+    this.requireUserId();
+    const existing = this.liveShares.find(
+      (s) => s.id === shareId && s.status !== "ended"
+    );
+    if (!existing) {
+      throw new Error("Active live share not found.");
+    }
+    const playersById: Record<string, Player> = {};
+    for (const p of this.players) playersById[p.id] = p;
+    const groupStandings = this.buildGroupStandings(groupName, playersById);
+    const path = `liveShares/${shareId}`;
+    try {
+      await updateDoc(doc(this.liveSharesCol, shareId), {
+        groupStandings: groupStandings
+          ? liveShareGroupStandingsToMap(groupStandings)
+          : deleteField(),
+        updatedAt: serverNowField(),
+      });
+      return {
+        ...existing,
+        groupStandings,
+        updatedAtMs: Date.now(),
+      };
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
       }
       throw new Error(friendlyFirestoreMessage(error));
     }
@@ -843,6 +1035,87 @@ export class FirestoreTichuRepository implements TichuRepository {
     }
   }
 
+  async shareYearlyRecap(input: {
+    data: YearlyInfographicData;
+    layout: YearlyLayoutId;
+    includeAllDetails: boolean;
+  }): Promise<YearlyRecapShare> {
+    const uid = this.requireUserId();
+    await this.initialize();
+    let path = "yearlyRecaps";
+    try {
+      const existing = this.yearlyRecaps.find(
+        (r) =>
+          r.year === input.data.year &&
+          r.scopeKey === input.data.scopeKey &&
+          !r.revoked
+      );
+      if (existing) {
+        path = `yearlyRecaps/${existing.id}`;
+        const updated: YearlyRecapShare = {
+          id: existing.id,
+          ownerUid: uid,
+          year: input.data.year,
+          scopeKey: input.data.scopeKey,
+          groupName: input.data.groupName,
+          revoked: false,
+          defaultLayout: input.layout,
+          defaultIncludeAllDetails: input.includeAllDetails,
+          defaultRankingMetric: input.data.rankingMetric,
+          updatedAtMs: Date.now(),
+          data: input.data,
+        };
+        await updateDoc(
+          doc(this.yearlyRecapsCol, existing.id),
+          yearlyRecapToUpdateMap(updated)
+        );
+        return updated;
+      }
+
+      const token = newYearlyRecapToken();
+      path = `yearlyRecaps/${token}`;
+      const created: YearlyRecapShare = {
+        id: token,
+        ownerUid: uid,
+        year: input.data.year,
+        scopeKey: input.data.scopeKey,
+        groupName: input.data.groupName,
+        revoked: false,
+        defaultLayout: input.layout,
+        defaultIncludeAllDetails: input.includeAllDetails,
+        defaultRankingMetric: input.data.rankingMetric,
+        updatedAtMs: Date.now(),
+        data: input.data,
+      };
+      await setDoc(
+        doc(this.yearlyRecapsCol, token),
+        yearlyRecapToCreateMap(created)
+      );
+      return created;
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.WRITE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
+  async revokeYearlyRecap(recapId: string): Promise<void> {
+    this.requireUserId();
+    const path = `yearlyRecaps/${recapId}`;
+    try {
+      await updateDoc(doc(this.yearlyRecapsCol, recapId), {
+        revoked: true,
+        updatedAt: serverNowField(),
+      });
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      throw new Error(friendlyFirestoreMessage(error));
+    }
+  }
+
   private async syncLiveShareForGame(
     game: Game,
     overrideSession?: Session | null,
@@ -885,13 +1158,21 @@ export class FirestoreTichuRepository implements TichuRepository {
 
       await Promise.all(
         matching.map((share) => {
+          const groupStandings = share.groupStandings?.groupName
+            ? this.buildGroupStandings(
+                share.groupStandings.groupName,
+                playersById,
+                game
+              )
+            : null;
           const updated = this.buildLiveShareModel(
             share.id,
             game,
             session,
             sessionGames,
             playersById,
-            share.expiresAtMs
+            share.expiresAtMs,
+            groupStandings
           );
           return updateDoc(
             doc(this.liveSharesCol, share.id),

@@ -12,6 +12,10 @@ import {
   clearSessionRecapIdFromUrl,
   readSessionRecapIdFromUrl,
 } from "./data/sessionRecapClient";
+import {
+  clearYearlyRecapIdFromUrl,
+  readYearlyRecapIdFromUrl,
+} from "./data/yearlyRecapClient";
 import { AuthScreen } from "./screens/AuthScreen";
 import { LiveViewerScreen } from "./screens/LiveViewerScreen";
 import { PlayerStatsScreen } from "./screens/PlayerStatsScreen";
@@ -24,6 +28,7 @@ import { SessionDetailsScreen } from "./screens/SessionDetailsScreen";
 import { SessionHistoryScreen } from "./screens/SessionHistoryScreen";
 import { SessionsScreen } from "./screens/SessionsScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
+import { YearlyRecapViewerScreen } from "./screens/YearlyRecapViewerScreen";
 
 function AppContent() {
   const {
@@ -42,11 +47,15 @@ function AppContent() {
   const [recapShareId, setRecapShareId] = useState<string | null>(() =>
     readSessionRecapIdFromUrl()
   );
+  const [yearlyRecapId, setYearlyRecapId] = useState<string | null>(() =>
+    readYearlyRecapIdFromUrl()
+  );
 
   useEffect(() => {
     const syncFromUrl = () => {
       setLiveShareId(readLiveShareIdFromUrl());
       setRecapShareId(readSessionRecapIdFromUrl());
+      setYearlyRecapId(readYearlyRecapIdFromUrl());
     };
     window.addEventListener("popstate", syncFromUrl);
     return () => window.removeEventListener("popstate", syncFromUrl);
@@ -62,6 +71,11 @@ function AppContent() {
     setRecapShareId(null);
   }, []);
 
+  const handleExitYearlyRecapViewer = useCallback(() => {
+    clearYearlyRecapIdFromUrl();
+    setYearlyRecapId(null);
+  }, []);
+
   if (liveShareId) {
     return (
       <LiveViewerScreen shareId={liveShareId} onExit={handleExitLiveViewer} />
@@ -71,6 +85,15 @@ function AppContent() {
   if (recapShareId) {
     return (
       <RecapViewerScreen recapId={recapShareId} onExit={handleExitRecapViewer} />
+    );
+  }
+
+  if (yearlyRecapId) {
+    return (
+      <YearlyRecapViewerScreen
+        recapId={yearlyRecapId}
+        onExit={handleExitYearlyRecapViewer}
+      />
     );
   }
 
@@ -123,7 +146,13 @@ function AppContent() {
       screen = <SessionHistoryScreen />;
       break;
     case "playerStats":
-      screen = <PlayerStatsScreen playerId={route.playerId} />;
+      screen = (
+        <PlayerStatsScreen
+          playerId={route.playerId}
+          initialPeriod={route.initialPeriod}
+          initialGroupFilter={route.initialGroupFilter}
+        />
+      );
       break;
     case "tabs":
     default:

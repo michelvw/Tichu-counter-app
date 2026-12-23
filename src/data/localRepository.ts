@@ -185,6 +185,7 @@ export class LocalTichuRepository implements TichuRepository {
       activeQuickGame,
       activeLiveShare: null,
       sessionRecaps: [],
+      yearlyRecaps: [],
       streamError: this.streamError,
       pendingGuestMerge: null,
     };
@@ -220,6 +221,10 @@ export class LocalTichuRepository implements TichuRepository {
     throw new Error("Sign in with Google to share a live tracking link.");
   }
 
+  async updateLiveShareGroup(): Promise<LiveShare> {
+    throw new Error("Sign in with Google to update a live tracking link.");
+  }
+
   async stopLiveShare(): Promise<void> {
     // No-op in local guest mode
   }
@@ -231,6 +236,16 @@ export class LocalTichuRepository implements TichuRepository {
   }
 
   async revokeSessionRecap(): Promise<void> {
+    // No-op in local guest mode
+  }
+
+  // ---- Yearly Recap Sharing ----
+
+  async shareYearlyRecap(): Promise<never> {
+    throw new Error("Sign in with Google to share a Year in Review link.");
+  }
+
+  async revokeYearlyRecap(): Promise<void> {
     // No-op in local guest mode
   }
 

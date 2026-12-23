@@ -14,6 +14,7 @@ import {
   Game,
   LiveShare,
   LiveShareGameSummary,
+  LiveShareGroupStandings,
   LiveSharePlayerStat,
   MAX_PROFILE_BIO_LENGTH,
   MAX_PROFILE_NAME_LENGTH,
@@ -25,6 +26,7 @@ import {
   parseRankingMetric,
   parseSessionStatus,
   parseThemeMode,
+  parseYearlyLayout,
   PauseInterval,
   Player,
   PlayerInvite,
@@ -46,6 +48,15 @@ import {
   SessionInfographicData,
   SessionRecapShare,
 } from "../domain/sessionInfographicStats";
+import {
+  normalizeScopeKey,
+  YearlyAward,
+  YearlyInfographicData,
+  YearlyMoment,
+  YearlyMonthlyActivity,
+  YearlyRecapShare,
+  YearlyRivalry,
+} from "../domain/yearlyInfographicStats";
 
 const VALID_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
 
@@ -642,9 +653,10 @@ export function gameFromSnapshot(
 // ---- LiveShare ----
 
 export function liveSharePlayerStatsToMaps(
-  entries: LiveSharePlayerStat[]
+  entries: LiveSharePlayerStat[],
+  maxItems: number = 10
 ): Array<Record<string, unknown>> {
-  return entries.slice(0, 10).map((entry) => {
+  return entries.slice(0, maxItems).map((entry) => {
     const out: Record<string, unknown> = {
       playerId: entry.playerId.slice(0, 128),
       playerName: (entry.playerName.trim() || "Player").slice(0, 60),
@@ -666,6 +678,54 @@ export function liveSharePlayerStatsToMaps(
     }
     return out;
   });
+}
+
+export function liveShareGroupStandingsToMap(
+  standings: LiveShareGroupStandings
+): Record<string, unknown> {
+  return {
+    groupName: (standings.groupName.trim() || "Group").slice(0, 40),
+    year: Math.min(2100, Math.max(2000, Math.trunc(standings.year))),
+    yearStats: liveSharePlayerStatsToMaps(standings.yearStats, 20),
+    allTimeStats: liveSharePlayerStatsToMaps(standings.allTimeStats, 20),
+  };
+}
+
+function parseLiveSharePlayerStatList(rawList: unknown): LiveSharePlayerStat[] {
+  if (!Array.isArray(rawList)) return [];
+  return rawList
+    .map((raw): LiveSharePlayerStat | null => {
+      if (!raw || typeof raw !== "object") return null;
+      const m = raw as Record<string, unknown>;
+      if (typeof m.playerId !== "string" || typeof m.playerName !== "string") {
+        return null;
+      }
+      return {
+        playerId: m.playerId,
+        playerName: m.playerName,
+        stats: {
+          sessionsAttended:
+            typeof m.sessionsAttended === "number" ? m.sessionsAttended : 0,
+          gamesPlayed: typeof m.gamesPlayed === "number" ? m.gamesPlayed : 0,
+          gamesWon: typeof m.gamesWon === "number" ? m.gamesWon : 0,
+          gamesLost: typeof m.gamesLost === "number" ? m.gamesLost : 0,
+          winPct: typeof m.winPct === "number" ? m.winPct : 0,
+          totalPoints: typeof m.totalPoints === "number" ? m.totalPoints : 0,
+          avgPointsPerGame:
+            typeof m.avgPointsPerGame === "number" ? m.avgPointsPerGame : 0,
+          bestGameScore:
+            typeof m.bestGameScore === "number" ? m.bestGameScore : null,
+          tichuWon: typeof m.tichuWon === "number" ? m.tichuWon : 0,
+          tichuLost: typeof m.tichuLost === "number" ? m.tichuLost : 0,
+          grandTichuWon:
+            typeof m.grandTichuWon === "number" ? m.grandTichuWon : 0,
+          grandTichuLost:
+            typeof m.grandTichuLost === "number" ? m.grandTichuLost : 0,
+          doubleWins: typeof m.doubleWins === "number" ? m.doubleWins : 0,
+        },
+      };
+    })
+    .filter((x): x is LiveSharePlayerStat => x !== null);
 }
 
 export function liveShareGameSummariesToMaps(
@@ -769,6 +829,9 @@ export function liveShareToCreateMap(
       );
     }
   }
+  if (share.groupStandings && share.groupStandings.groupName.trim()) {
+    map.groupStandings = liveShareGroupStandingsToMap(share.groupStandings);
+  }
   return map;
 }
 
@@ -848,6 +911,10 @@ export function liveShareToUpdateMap(
     sessionGameSummaries:
       share.sessionId && Array.isArray(share.sessionGameSummaries)
         ? liveShareGameSummariesToMaps(share.sessionGameSummaries)
+        : deleteField(),
+    groupStandings:
+      share.groupStandings && share.groupStandings.groupName.trim()
+        ? liveShareGroupStandingsToMap(share.groupStandings)
         : deleteField(),
     updatedAt: serverTimestamp(),
   };
@@ -931,42 +998,24 @@ export function liveShareFromSnapshot(
   const sessionPlayerStats: LiveSharePlayerStat[] | undefined = Array.isArray(
     data.sessionPlayerStats
   )
-    ? data.sessionPlayerStats
-        .map((raw): LiveSharePlayerStat | null => {
-          if (!raw || typeof raw !== "object") return null;
-          const m = raw as Record<string, unknown>;
-          if (typeof m.playerId !== "string" || typeof m.playerName !== "string") {
-            return null;
-          }
-          return {
-            playerId: m.playerId,
-            playerName: m.playerName,
-            stats: {
-              sessionsAttended:
-                typeof m.sessionsAttended === "number" ? m.sessionsAttended : 0,
-              gamesPlayed:
-                typeof m.gamesPlayed === "number" ? m.gamesPlayed : 0,
-              gamesWon: typeof m.gamesWon === "number" ? m.gamesWon : 0,
-              gamesLost: typeof m.gamesLost === "number" ? m.gamesLost : 0,
-              winPct: typeof m.winPct === "number" ? m.winPct : 0,
-              totalPoints:
-                typeof m.totalPoints === "number" ? m.totalPoints : 0,
-              avgPointsPerGame:
-                typeof m.avgPointsPerGame === "number" ? m.avgPointsPerGame : 0,
-              bestGameScore:
-                typeof m.bestGameScore === "number" ? m.bestGameScore : null,
-              tichuWon: typeof m.tichuWon === "number" ? m.tichuWon : 0,
-              tichuLost: typeof m.tichuLost === "number" ? m.tichuLost : 0,
-              grandTichuWon:
-                typeof m.grandTichuWon === "number" ? m.grandTichuWon : 0,
-              grandTichuLost:
-                typeof m.grandTichuLost === "number" ? m.grandTichuLost : 0,
-              doubleWins: typeof m.doubleWins === "number" ? m.doubleWins : 0,
-            },
-          };
-        })
-        .filter((x): x is LiveSharePlayerStat => x !== null)
+    ? parseLiveSharePlayerStatList(data.sessionPlayerStats)
     : undefined;
+
+  let groupStandings: LiveShareGroupStandings | null = null;
+  if (data.groupStandings && typeof data.groupStandings === "object") {
+    const gs = data.groupStandings as Record<string, unknown>;
+    if (typeof gs.groupName === "string" && gs.groupName.trim()) {
+      groupStandings = {
+        groupName: gs.groupName.trim().slice(0, 40),
+        year:
+          typeof gs.year === "number" && gs.year >= 2000 && gs.year <= 2100
+            ? Math.trunc(gs.year)
+            : new Date().getFullYear(),
+        yearStats: parseLiveSharePlayerStatList(gs.yearStats),
+        allTimeStats: parseLiveSharePlayerStatList(gs.allTimeStats),
+      };
+    }
+  }
 
   const sessionGameSummaries: LiveShareGameSummary[] | undefined = Array.isArray(
     data.sessionGameSummaries
@@ -1066,6 +1115,7 @@ export function liveShareFromSnapshot(
         : null,
     sessionPlayerStats,
     sessionGameSummaries,
+    groupStandings,
   };
 }
 
@@ -1546,6 +1596,571 @@ export function sessionRecapFromSnapshot(
     defaultRankingMetric,
     updatedAtMs,
     data: infographicData,
+  };
+}
+
+// ---- YearlyRecap ----
+
+function partnershipToMap(
+  p: InfographicPartnership | null
+): Record<string, unknown> | null {
+  if (!p) return null;
+  return {
+    playerIds: p.playerIds.slice(0, 2).map((id) => sanitizeDocId(id, "p")),
+    names: p.names.slice(0, 2).map((n) => (n.trim() || "Player").slice(0, 60)),
+    wins: Math.max(0, Math.trunc(p.wins)),
+    gamesPlayed: Math.max(0, Math.trunc(p.gamesPlayed)),
+    winPct: Math.max(0, Math.min(100, Math.trunc(p.winPct))),
+    totalPoints: Math.trunc(p.totalPoints),
+  };
+}
+
+function partnershipFromRaw(
+  raw: unknown,
+  avatarById: Record<string, string | null>
+): InfographicPartnership | null {
+  if (!raw || typeof raw !== "object") return null;
+  const bp = raw as Record<string, unknown>;
+  const ids = asStringList(bp.playerIds);
+  const names = asStringList(bp.names);
+  if (ids.length !== 2 || names.length !== 2) return null;
+  return {
+    playerIds: [ids[0], ids[1]],
+    names: [names[0], names[1]],
+    avatarUrls: [avatarById[ids[0]] ?? null, avatarById[ids[1]] ?? null],
+    wins: typeof bp.wins === "number" ? bp.wins : 0,
+    gamesPlayed: typeof bp.gamesPlayed === "number" ? bp.gamesPlayed : 0,
+    winPct: typeof bp.winPct === "number" ? bp.winPct : 0,
+    totalPoints: typeof bp.totalPoints === "number" ? bp.totalPoints : 0,
+  };
+}
+
+function yearlyRecapBodyMaps(recap: YearlyRecapShare): {
+  groupName: string;
+  defaultLayout: string;
+  defaultIncludeAllDetails: boolean;
+  defaultRankingMetric: string;
+  dateRangeText: string;
+  sessionsCount: number;
+  gamesPlayedCount: number;
+  totalRoundsCount: number;
+  totalDurationText: string;
+  totalGrossPoints: number;
+  busiestMonthLabel: string | null;
+  playerCount: number;
+  playerNamesLine: string;
+  players: Array<Record<string, unknown>>;
+  progression: Array<Record<string, unknown>>;
+  progressionLabels: string[];
+  monthlyActivity: Array<Record<string, unknown>>;
+  pointSources: Record<string, unknown>;
+  awards: Array<Record<string, unknown>>;
+  bestPartnership: Record<string, unknown> | null;
+  toughestPartnership: Record<string, unknown> | null;
+  topRivalry: Record<string, unknown> | null;
+  notableMoments: Array<Record<string, unknown>>;
+} {
+  const { data } = recap;
+
+  const players = data.players.slice(0, 25).map((p) => {
+    const statsMap: Record<string, unknown> = {
+      sessionsAttended: Math.max(0, Math.trunc(p.stats.sessionsAttended)),
+      gamesPlayed: Math.max(0, Math.trunc(p.stats.gamesPlayed)),
+      gamesWon: Math.max(0, Math.trunc(p.stats.gamesWon)),
+      gamesLost: Math.max(0, Math.trunc(p.stats.gamesLost)),
+      winPct: Number.isFinite(p.stats.winPct) ? p.stats.winPct : 0,
+      totalPoints: Math.trunc(p.stats.totalPoints),
+      avgPointsPerGame: Math.trunc(p.stats.avgPointsPerGame),
+      tichuWon: Math.max(0, Math.trunc(p.stats.tichuWon)),
+      tichuLost: Math.max(0, Math.trunc(p.stats.tichuLost)),
+      grandTichuWon: Math.max(0, Math.trunc(p.stats.grandTichuWon)),
+      grandTichuLost: Math.max(0, Math.trunc(p.stats.grandTichuLost)),
+      doubleWins: Math.max(0, Math.trunc(p.stats.doubleWins)),
+    };
+    if (p.stats.bestGameScore != null) {
+      statsMap.bestGameScore = Math.trunc(p.stats.bestGameScore);
+    }
+    const row: Record<string, unknown> = {
+      playerId: sanitizeDocId(p.playerId, "p"),
+      name: (p.name.trim() || "Player").slice(0, 60),
+      stats: statsMap,
+    };
+    const safeAvatar = normalizeProfileAvatar(p.avatarUrl);
+    if (safeAvatar) {
+      row.avatarUrl = safeAvatar;
+    }
+    return row;
+  });
+
+  const progression = data.progression.slice(0, 6).map((s) => ({
+    playerId: sanitizeDocId(s.playerId, "p"),
+    name: (s.name.trim() || "Player").slice(0, 60),
+    values: s.values.slice(0, 101).map((v) => Math.trunc(v)),
+  }));
+
+  const progressionLabels = data.progressionLabels
+    .slice(0, 101)
+    .map((lbl) => (String(lbl).trim() || "—").slice(0, 24));
+
+  const monthlyActivity = data.monthlyActivity.slice(0, 12).map((m) => ({
+    monthIndex: Math.min(11, Math.max(0, Math.trunc(m.monthIndex))),
+    label: (m.label.trim() || "M").slice(0, 12),
+    sessionsCount: Math.max(0, Math.trunc(m.sessionsCount)),
+    gamesCount: Math.max(0, Math.trunc(m.gamesCount)),
+    pointsScored: Math.trunc(m.pointsScored),
+  }));
+
+  const pointSources: Record<string, unknown> = {
+    cardPoints: Math.trunc(data.pointSources.cardPoints),
+    tichuBonusPoints: Math.trunc(data.pointSources.tichuBonusPoints),
+    doubleWinPoints: Math.trunc(data.pointSources.doubleWinPoints),
+    tichuPenaltyPoints: Math.trunc(data.pointSources.tichuPenaltyPoints),
+    totalPositivePoints: Math.trunc(data.pointSources.totalPositivePoints),
+  };
+
+  const awards = data.awards.slice(0, 10).map((a) => {
+    const out: Record<string, unknown> = {
+      id: (a.id.trim() || "award").slice(0, 40),
+      title: (a.title.trim() || "Award").slice(0, 60),
+      winnerName: (a.winnerName.trim() || "Player").slice(0, 60),
+      value: (a.value.trim() || "—").slice(0, 60),
+      detail: a.detail.trim().slice(0, 160),
+      tone: recapToneOrDefault(a.tone),
+    };
+    if (a.playerId && a.playerId.trim()) {
+      out.playerId = sanitizeDocId(a.playerId, "p");
+    }
+    return out;
+  });
+
+  const topRivalry = data.topRivalry
+    ? {
+        winnerId: sanitizeDocId(data.topRivalry.winnerId, "p"),
+        loserId: sanitizeDocId(data.topRivalry.loserId, "p"),
+        winnerName: (data.topRivalry.winnerName.trim() || "Player").slice(0, 60),
+        loserName: (data.topRivalry.loserName.trim() || "Player").slice(0, 60),
+        wins: Math.max(0, Math.trunc(data.topRivalry.wins)),
+        losses: Math.max(0, Math.trunc(data.topRivalry.losses)),
+        gamesPlayed: Math.max(0, Math.trunc(data.topRivalry.gamesPlayed)),
+        winPct: Math.max(0, Math.min(100, Math.trunc(data.topRivalry.winPct))),
+      }
+    : null;
+
+  const notableMoments = data.notableMoments.slice(0, 6).map((m) => ({
+    id: (m.id.trim() || "moment").slice(0, 40),
+    label: (m.label.trim() || "Moment").slice(0, 60),
+    value: (m.value.trim() || "—").slice(0, 60),
+    detail: m.detail.trim().slice(0, 160),
+    dateText: m.dateText.trim().slice(0, 40),
+    tone: recapToneOrDefault(m.tone),
+  }));
+
+  const trimmedBusiest = data.busiestMonthLabel?.trim() || "";
+
+  return {
+    groupName: (recap.groupName.trim() || data.groupName.trim() || "All Players").slice(
+      0,
+      60
+    ),
+    defaultLayout: parseYearlyLayout(recap.defaultLayout),
+    defaultIncludeAllDetails: Boolean(recap.defaultIncludeAllDetails),
+    defaultRankingMetric: parseRankingMetric(recap.defaultRankingMetric),
+    dateRangeText: (data.dateRangeText.trim() || String(recap.year)).slice(0, 80),
+    sessionsCount: Math.min(1000, Math.max(0, Math.trunc(data.sessionsCount))),
+    gamesPlayedCount: Math.min(
+      10000,
+      Math.max(0, Math.trunc(data.gamesPlayedCount))
+    ),
+    totalRoundsCount: Math.min(
+      200000,
+      Math.max(0, Math.trunc(data.totalRoundsCount))
+    ),
+    totalDurationText: (data.totalDurationText.trim() || "0m").slice(0, 40),
+    totalGrossPoints: Math.trunc(data.totalGrossPoints),
+    busiestMonthLabel: trimmedBusiest ? trimmedBusiest.slice(0, 40) : null,
+    playerCount: Math.min(25, Math.max(1, Math.trunc(data.playerCount))),
+    playerNamesLine: (data.playerNamesLine.trim() || "Players").slice(0, 600),
+    players,
+    progression,
+    progressionLabels,
+    monthlyActivity,
+    pointSources,
+    awards,
+    bestPartnership: partnershipToMap(data.bestPartnership),
+    toughestPartnership: partnershipToMap(data.toughestPartnership),
+    topRivalry,
+    notableMoments,
+  };
+}
+
+export function yearlyRecapToCreateMap(
+  recap: YearlyRecapShare
+): Record<string, unknown> {
+  const body = yearlyRecapBodyMaps(recap);
+  const map: Record<string, unknown> = {
+    ownerUid: recap.ownerUid,
+    year: Math.min(2100, Math.max(2000, Math.trunc(recap.year))),
+    scopeKey: (recap.scopeKey.trim() || normalizeScopeKey(recap.groupName)).slice(
+      0,
+      40
+    ),
+    groupName: body.groupName,
+    revoked: false,
+    defaultLayout: body.defaultLayout,
+    defaultIncludeAllDetails: body.defaultIncludeAllDetails,
+    defaultRankingMetric: body.defaultRankingMetric,
+    dateRangeText: body.dateRangeText,
+    sessionsCount: body.sessionsCount,
+    gamesPlayedCount: body.gamesPlayedCount,
+    totalRoundsCount: body.totalRoundsCount,
+    totalDurationText: body.totalDurationText,
+    totalGrossPoints: body.totalGrossPoints,
+    playerCount: body.playerCount,
+    playerNamesLine: body.playerNamesLine,
+    players: body.players,
+    progression: body.progression,
+    progressionLabels: body.progressionLabels,
+    monthlyActivity: body.monthlyActivity,
+    pointSources: body.pointSources,
+    awards: body.awards,
+    notableMoments: body.notableMoments,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (body.busiestMonthLabel) {
+    map.busiestMonthLabel = body.busiestMonthLabel;
+  }
+  if (body.bestPartnership) {
+    map.bestPartnership = body.bestPartnership;
+  }
+  if (body.toughestPartnership) {
+    map.toughestPartnership = body.toughestPartnership;
+  }
+  if (body.topRivalry) {
+    map.topRivalry = body.topRivalry;
+  }
+  return map;
+}
+
+export function yearlyRecapToUpdateMap(
+  recap: YearlyRecapShare
+): UpdateData<DocumentData> {
+  const body = yearlyRecapBodyMaps(recap);
+  return {
+    groupName: body.groupName,
+    defaultLayout: body.defaultLayout,
+    defaultIncludeAllDetails: body.defaultIncludeAllDetails,
+    defaultRankingMetric: body.defaultRankingMetric,
+    dateRangeText: body.dateRangeText,
+    sessionsCount: body.sessionsCount,
+    gamesPlayedCount: body.gamesPlayedCount,
+    totalRoundsCount: body.totalRoundsCount,
+    totalDurationText: body.totalDurationText,
+    totalGrossPoints: body.totalGrossPoints,
+    busiestMonthLabel: body.busiestMonthLabel
+      ? body.busiestMonthLabel
+      : deleteField(),
+    playerCount: body.playerCount,
+    playerNamesLine: body.playerNamesLine,
+    players: body.players,
+    progression: body.progression,
+    progressionLabels: body.progressionLabels,
+    monthlyActivity: body.monthlyActivity,
+    pointSources: body.pointSources,
+    awards: body.awards,
+    bestPartnership: body.bestPartnership
+      ? body.bestPartnership
+      : deleteField(),
+    toughestPartnership: body.toughestPartnership
+      ? body.toughestPartnership
+      : deleteField(),
+    topRivalry: body.topRivalry ? body.topRivalry : deleteField(),
+    notableMoments: body.notableMoments,
+    updatedAt: serverTimestamp(),
+  };
+}
+
+export function yearlyRecapFromSnapshot(
+  snap: DocumentSnapshot<DocumentData>
+): YearlyRecapShare | null {
+  const data = snap.data({ serverTimestamps: "estimate" });
+  if (!data) return null;
+
+  const ownerUid = typeof data.ownerUid === "string" ? data.ownerUid : "";
+  const year =
+    typeof data.year === "number" && data.year >= 2000 && data.year <= 2100
+      ? Math.trunc(data.year)
+      : 0;
+  if (!year) return null;
+
+  const groupName =
+    typeof data.groupName === "string" && data.groupName.trim()
+      ? data.groupName.trim()
+      : "All Players";
+  const scopeKey =
+    typeof data.scopeKey === "string" && data.scopeKey.trim()
+      ? data.scopeKey.trim()
+      : normalizeScopeKey(groupName);
+
+  const defaultLayout = parseYearlyLayout(
+    typeof data.defaultLayout === "string" ? data.defaultLayout : undefined
+  );
+  const defaultRankingMetric = parseRankingMetric(
+    typeof data.defaultRankingMetric === "string"
+      ? data.defaultRankingMetric
+      : undefined
+  );
+
+  const rawPlayers = Array.isArray(data.players) ? data.players : [];
+  const playerEntries = rawPlayers
+    .map((raw) => {
+      if (!raw || typeof raw !== "object") return null;
+      const m = raw as Record<string, unknown>;
+      if (typeof m.playerId !== "string" || typeof m.name !== "string") {
+        return null;
+      }
+      const st =
+        m.stats && typeof m.stats === "object"
+          ? (m.stats as Record<string, unknown>)
+          : {};
+      return {
+        playerId: m.playerId,
+        name: m.name,
+        avatarUrl: normalizeProfileAvatar(m.avatarUrl),
+        stats: {
+          sessionsAttended:
+            typeof st.sessionsAttended === "number" ? st.sessionsAttended : 0,
+          gamesPlayed: typeof st.gamesPlayed === "number" ? st.gamesPlayed : 0,
+          gamesWon: typeof st.gamesWon === "number" ? st.gamesWon : 0,
+          gamesLost: typeof st.gamesLost === "number" ? st.gamesLost : 0,
+          winPct: typeof st.winPct === "number" ? st.winPct : 0,
+          totalPoints: typeof st.totalPoints === "number" ? st.totalPoints : 0,
+          avgPointsPerGame:
+            typeof st.avgPointsPerGame === "number" ? st.avgPointsPerGame : 0,
+          bestGameScore:
+            typeof st.bestGameScore === "number" ? st.bestGameScore : null,
+          tichuWon: typeof st.tichuWon === "number" ? st.tichuWon : 0,
+          tichuLost: typeof st.tichuLost === "number" ? st.tichuLost : 0,
+          grandTichuWon:
+            typeof st.grandTichuWon === "number" ? st.grandTichuWon : 0,
+          grandTichuLost:
+            typeof st.grandTichuLost === "number" ? st.grandTichuLost : 0,
+          doubleWins: typeof st.doubleWins === "number" ? st.doubleWins : 0,
+        },
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  if (playerEntries.length === 0) return null;
+
+  const avatarById: Record<string, string | null> = {};
+  for (const p of playerEntries) avatarById[p.playerId] = p.avatarUrl;
+
+  const players = buildInfographicPlayerRows(playerEntries, defaultRankingMetric);
+
+  const progression: InfographicProgressionSeries[] = Array.isArray(
+    data.progression
+  )
+    ? data.progression
+        .map((raw): InfographicProgressionSeries | null => {
+          if (!raw || typeof raw !== "object") return null;
+          const m = raw as Record<string, unknown>;
+          if (typeof m.playerId !== "string" || typeof m.name !== "string") {
+            return null;
+          }
+          return {
+            playerId: m.playerId,
+            name: m.name,
+            values: asIntList(m.values),
+          };
+        })
+        .filter((x): x is InfographicProgressionSeries => x !== null)
+    : [];
+
+  const progressionLabels = asStringList(data.progressionLabels);
+
+  const monthlyActivity: YearlyMonthlyActivity[] = Array.isArray(
+    data.monthlyActivity
+  )
+    ? data.monthlyActivity
+        .map((raw, idx): YearlyMonthlyActivity | null => {
+          if (!raw || typeof raw !== "object") return null;
+          const m = raw as Record<string, unknown>;
+          return {
+            monthIndex:
+              typeof m.monthIndex === "number" ? Math.trunc(m.monthIndex) : idx,
+            label: typeof m.label === "string" ? m.label : String(idx + 1),
+            sessionsCount:
+              typeof m.sessionsCount === "number" ? m.sessionsCount : 0,
+            gamesCount: typeof m.gamesCount === "number" ? m.gamesCount : 0,
+            pointsScored:
+              typeof m.pointsScored === "number" ? m.pointsScored : 0,
+          };
+        })
+        .filter((x): x is YearlyMonthlyActivity => x !== null)
+    : [];
+
+  const psRaw =
+    data.pointSources && typeof data.pointSources === "object"
+      ? (data.pointSources as Record<string, unknown>)
+      : {};
+  const pointSources: InfographicPointSources = {
+    cardPoints: typeof psRaw.cardPoints === "number" ? psRaw.cardPoints : 0,
+    tichuBonusPoints:
+      typeof psRaw.tichuBonusPoints === "number" ? psRaw.tichuBonusPoints : 0,
+    doubleWinPoints:
+      typeof psRaw.doubleWinPoints === "number" ? psRaw.doubleWinPoints : 0,
+    tichuPenaltyPoints:
+      typeof psRaw.tichuPenaltyPoints === "number"
+        ? psRaw.tichuPenaltyPoints
+        : 0,
+    totalPositivePoints:
+      typeof psRaw.totalPositivePoints === "number"
+        ? psRaw.totalPositivePoints
+        : 0,
+  };
+
+  const awards: YearlyAward[] = Array.isArray(data.awards)
+    ? data.awards
+        .map((raw): YearlyAward | null => {
+          if (!raw || typeof raw !== "object") return null;
+          const m = raw as Record<string, unknown>;
+          if (typeof m.id !== "string" || typeof m.title !== "string") {
+            return null;
+          }
+          const pid =
+            typeof m.playerId === "string" && m.playerId.trim()
+              ? m.playerId
+              : undefined;
+          return {
+            id: m.id,
+            title: m.title,
+            winnerName:
+              typeof m.winnerName === "string" ? m.winnerName : "Player",
+            value: typeof m.value === "string" ? m.value : "—",
+            detail: typeof m.detail === "string" ? m.detail : "",
+            tone: recapToneOrDefault(m.tone),
+            ...(pid ? { playerId: pid, avatarUrl: avatarById[pid] ?? null } : {}),
+          };
+        })
+        .filter((x): x is YearlyAward => x !== null)
+    : [];
+
+  const bestPartnership = partnershipFromRaw(data.bestPartnership, avatarById);
+  const toughestPartnership = partnershipFromRaw(
+    data.toughestPartnership,
+    avatarById
+  );
+
+  let topRivalry: YearlyRivalry | null = null;
+  if (data.topRivalry && typeof data.topRivalry === "object") {
+    const r = data.topRivalry as Record<string, unknown>;
+    if (typeof r.winnerName === "string" && typeof r.loserName === "string") {
+      topRivalry = {
+        winnerId: typeof r.winnerId === "string" ? r.winnerId : "",
+        loserId: typeof r.loserId === "string" ? r.loserId : "",
+        winnerName: r.winnerName,
+        loserName: r.loserName,
+        wins: typeof r.wins === "number" ? r.wins : 0,
+        losses: typeof r.losses === "number" ? r.losses : 0,
+        gamesPlayed: typeof r.gamesPlayed === "number" ? r.gamesPlayed : 0,
+        winPct: typeof r.winPct === "number" ? r.winPct : 0,
+      };
+    }
+  }
+
+  const notableMoments: YearlyMoment[] = Array.isArray(data.notableMoments)
+    ? data.notableMoments
+        .map((raw): YearlyMoment | null => {
+          if (!raw || typeof raw !== "object") return null;
+          const m = raw as Record<string, unknown>;
+          if (typeof m.id !== "string" || typeof m.label !== "string") {
+            return null;
+          }
+          return {
+            id: m.id,
+            label: m.label,
+            value: typeof m.value === "string" ? m.value : "—",
+            detail: typeof m.detail === "string" ? m.detail : "",
+            dateText: typeof m.dateText === "string" ? m.dateText : "",
+            tone: recapToneOrDefault(m.tone),
+          };
+        })
+        .filter((x): x is YearlyMoment => x !== null)
+    : [];
+
+  let updatedAtMs: number | null = null;
+  if (data.updatedAt instanceof Timestamp) {
+    updatedAtMs = data.updatedAt.toMillis();
+  } else if (
+    data.updatedAt &&
+    typeof data.updatedAt === "object" &&
+    "toMillis" in data.updatedAt &&
+    typeof (data.updatedAt as { toMillis?: unknown }).toMillis === "function"
+  ) {
+    updatedAtMs = (data.updatedAt as { toMillis: () => number }).toMillis();
+  }
+
+  const rankingMetricLabel =
+    RANKING_METRICS.find((m) => m.id === defaultRankingMetric)?.label ??
+    "Total points";
+
+  const yearlyData: YearlyInfographicData = {
+    year,
+    scopeKey,
+    groupName,
+    dateRangeText:
+      typeof data.dateRangeText === "string" ? data.dateRangeText : String(year),
+    sessionsCount:
+      typeof data.sessionsCount === "number" ? data.sessionsCount : 0,
+    gamesPlayedCount:
+      typeof data.gamesPlayedCount === "number" ? data.gamesPlayedCount : 0,
+    totalRoundsCount:
+      typeof data.totalRoundsCount === "number" ? data.totalRoundsCount : 0,
+    totalDurationMs: 0,
+    totalDurationText:
+      typeof data.totalDurationText === "string" ? data.totalDurationText : "0m",
+    totalGrossPoints:
+      typeof data.totalGrossPoints === "number" ? data.totalGrossPoints : 0,
+    busiestMonthLabel:
+      typeof data.busiestMonthLabel === "string" &&
+      data.busiestMonthLabel.trim()
+        ? data.busiestMonthLabel.trim()
+        : null,
+    playerCount:
+      typeof data.playerCount === "number"
+        ? data.playerCount
+        : playerEntries.length,
+    playerNamesLine:
+      typeof data.playerNamesLine === "string"
+        ? data.playerNamesLine
+        : playerEntries.map((p) => p.name).join(" · "),
+    rankingMetric: defaultRankingMetric,
+    rankingMetricLabel,
+    players,
+    progression,
+    progressionLabels,
+    monthlyActivity,
+    pointSources,
+    awards,
+    bestPartnership,
+    toughestPartnership,
+    topRivalry,
+    notableMoments,
+  };
+
+  return {
+    id: snap.id,
+    ownerUid,
+    year,
+    scopeKey,
+    groupName,
+    revoked: Boolean(data.revoked),
+    defaultLayout,
+    defaultIncludeAllDetails: Boolean(data.defaultIncludeAllDetails),
+    defaultRankingMetric,
+    updatedAtMs,
+    data: yearlyData,
   };
 }
 

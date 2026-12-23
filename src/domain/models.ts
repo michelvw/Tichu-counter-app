@@ -431,6 +431,13 @@ export interface LiveShareGameSummary {
   isFinished: boolean;
 }
 
+export interface LiveShareGroupStandings {
+  groupName: string;
+  year: number;
+  yearStats: LiveSharePlayerStat[];
+  allTimeStats: LiveSharePlayerStat[];
+}
+
 export interface LiveShare {
   id: string;
   ownerUid: string;
@@ -463,7 +470,10 @@ export interface LiveShare {
   sessionGamesPlayed?: number | null;
   sessionPlayerStats?: LiveSharePlayerStat[];
   sessionGameSummaries?: LiveShareGameSummary[];
+  groupStandings?: LiveShareGroupStandings | null;
 }
+
+export type StatsPeriod = "allTime" | number;
 
 export type InfographicLayoutId = "podium" | "momentum" | "bold";
 
@@ -471,5 +481,14 @@ export function parseInfographicLayout(
   key: string | null | undefined
 ): InfographicLayoutId {
   if (key === "podium" || key === "momentum" || key === "bold") return key;
+  return "podium";
+}
+
+export type YearlyLayoutId = "podium" | "race" | "awards";
+
+export function parseYearlyLayout(
+  key: string | null | undefined
+): YearlyLayoutId {
+  if (key === "podium" || key === "race" || key === "awards") return key;
   return "podium";
 }

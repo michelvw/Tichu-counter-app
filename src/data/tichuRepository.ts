@@ -14,11 +14,16 @@ import {
   Session,
   ThemeMode,
   UserProfile,
+  YearlyLayoutId,
 } from "../domain/models";
 import {
   SessionInfographicData,
   SessionRecapShare,
 } from "../domain/sessionInfographicStats";
+import {
+  YearlyInfographicData,
+  YearlyRecapShare,
+} from "../domain/yearlyInfographicStats";
 import { DecodedBackup } from "./pwaMigrationImporter";
 
 export interface TichuRepoSnapshot {
@@ -32,6 +37,7 @@ export interface TichuRepoSnapshot {
   activeQuickGame: Game | null;
   activeLiveShare: LiveShare | null;
   sessionRecaps: SessionRecapShare[];
+  yearlyRecaps: YearlyRecapShare[];
   streamError: string | null;
   pendingGuestMerge: PendingGuestData | null;
 }
@@ -52,7 +58,11 @@ export interface TichuRepository {
   resolvePendingGuestMerge?(mergeIntoCloud: boolean): Promise<void>;
 
   // Live link sharing
-  startLiveShare(): Promise<LiveShare>;
+  startLiveShare(groupName?: string | null): Promise<LiveShare>;
+  updateLiveShareGroup(
+    shareId: string,
+    groupName: string | null
+  ): Promise<LiveShare>;
   stopLiveShare(shareId?: string): Promise<void>;
 
   // Session recap link sharing
@@ -62,6 +72,14 @@ export interface TichuRepository {
     includeAllDetails: boolean;
   }): Promise<SessionRecapShare>;
   revokeSessionRecap(recapId: string): Promise<void>;
+
+  // Yearly recap link sharing
+  shareYearlyRecap(input: {
+    data: YearlyInfographicData;
+    layout: YearlyLayoutId;
+    includeAllDetails: boolean;
+  }): Promise<YearlyRecapShare>;
+  revokeYearlyRecap(recapId: string): Promise<void>;
 
   // Players & account linking
   addPlayer(rawName: StringOrError, groups?: string[]): Promise<Player>;

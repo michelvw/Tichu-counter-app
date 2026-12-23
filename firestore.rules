@@ -203,6 +203,39 @@ service cloud.firestore {
             )
           )
         )) &&
+        (!('groupStandings' in data) || (
+          data.groupStandings is map &&
+          data.groupStandings.groupName is string &&
+          data.groupStandings.groupName.size() >= 1 &&
+          data.groupStandings.groupName.size() <= 40 &&
+          data.groupStandings.year is int &&
+          data.groupStandings.year >= 2000 &&
+          data.groupStandings.year <= 2100 &&
+          data.groupStandings.yearStats is list &&
+          data.groupStandings.yearStats.size() <= 20 &&
+          (
+            data.groupStandings.yearStats.size() == 0 ||
+            (
+              data.groupStandings.yearStats[0] is map &&
+              data.groupStandings.yearStats[0].playerId is string &&
+              data.groupStandings.yearStats[0].playerName is string &&
+              data.groupStandings.yearStats[0].gamesPlayed is int &&
+              data.groupStandings.yearStats[0].totalPoints is int
+            )
+          ) &&
+          data.groupStandings.allTimeStats is list &&
+          data.groupStandings.allTimeStats.size() <= 20 &&
+          (
+            data.groupStandings.allTimeStats.size() == 0 ||
+            (
+              data.groupStandings.allTimeStats[0] is map &&
+              data.groupStandings.allTimeStats[0].playerId is string &&
+              data.groupStandings.allTimeStats[0].playerName is string &&
+              data.groupStandings.allTimeStats[0].gamesPlayed is int &&
+              data.groupStandings.allTimeStats[0].totalPoints is int
+            )
+          )
+        )) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -264,6 +297,84 @@ service cloud.firestore {
               data.games[0].roundProgression[0].scores.size() <= 3
             ))
           ))
+        )) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidYearlyRecap(data) {
+      return data.ownerUid is string && data.ownerUid.size() <= 128 &&
+        data.year is int && data.year >= 2000 && data.year <= 2100 &&
+        data.scopeKey is string && data.scopeKey.size() >= 1 && data.scopeKey.size() <= 40 &&
+        data.groupName is string && data.groupName.size() >= 1 && data.groupName.size() <= 60 &&
+        data.revoked is bool &&
+        data.defaultLayout in ['podium', 'race', 'awards'] &&
+        data.defaultIncludeAllDetails is bool &&
+        data.defaultRankingMetric in [
+          'totalPoints', 'bestGameScore', 'winRate', 'averagePoints',
+          'doubleWins', 'grandTichuNet', 'tichuNet'
+        ] &&
+        data.dateRangeText is string && data.dateRangeText.size() >= 1 && data.dateRangeText.size() <= 80 &&
+        data.sessionsCount is int && data.sessionsCount >= 0 && data.sessionsCount <= 1000 &&
+        data.gamesPlayedCount is int && data.gamesPlayedCount >= 0 && data.gamesPlayedCount <= 10000 &&
+        data.totalRoundsCount is int && data.totalRoundsCount >= 0 && data.totalRoundsCount <= 200000 &&
+        data.totalDurationText is string && data.totalDurationText.size() >= 1 && data.totalDurationText.size() <= 40 &&
+        data.totalGrossPoints is int &&
+        (!('busiestMonthLabel' in data) || (data.busiestMonthLabel is string && data.busiestMonthLabel.size() <= 40)) &&
+        data.playerCount is int && data.playerCount >= 1 && data.playerCount <= 25 &&
+        data.playerNamesLine is string && data.playerNamesLine.size() >= 1 && data.playerNamesLine.size() <= 600 &&
+        data.players is list && data.players.size() >= 1 && data.players.size() <= 25 &&
+        data.players[0] is map &&
+        data.players[0].playerId is string && data.players[0].playerId.size() <= 128 &&
+        data.players[0].name is string && data.players[0].name.size() <= 60 &&
+        (!('avatarUrl' in data.players[0]) || isValidAvatarUrl(data.players[0].avatarUrl)) &&
+        data.players[0].stats is map &&
+        data.progression is list && data.progression.size() <= 6 &&
+        (data.progression.size() == 0 || (
+          data.progression[0] is map &&
+          data.progression[0].values is list && data.progression[0].values.size() <= 101
+        )) &&
+        data.progressionLabels is list && data.progressionLabels.size() <= 101 &&
+        (data.progressionLabels.size() == 0 || (data.progressionLabels[0] is string && data.progressionLabels[0].size() <= 24)) &&
+        data.monthlyActivity is list && data.monthlyActivity.size() <= 12 &&
+        (data.monthlyActivity.size() == 0 || (
+          data.monthlyActivity[0] is map &&
+          data.monthlyActivity[0].monthIndex is int &&
+          data.monthlyActivity[0].label is string && data.monthlyActivity[0].label.size() <= 12 &&
+          data.monthlyActivity[0].sessionsCount is int &&
+          data.monthlyActivity[0].gamesCount is int
+        )) &&
+        data.pointSources is map &&
+        data.pointSources.totalPositivePoints is int &&
+        data.awards is list && data.awards.size() <= 10 &&
+        (data.awards.size() == 0 || (
+          data.awards[0] is map &&
+          data.awards[0].id is string && data.awards[0].id.size() <= 40 &&
+          data.awards[0].title is string && data.awards[0].title.size() <= 60 &&
+          data.awards[0].tone in ['brand', 'teamA', 'teamB', 'teamC', 'danger']
+        )) &&
+        (!('bestPartnership' in data) || (
+          data.bestPartnership is map &&
+          data.bestPartnership.playerIds is list && data.bestPartnership.playerIds.size() == 2 &&
+          data.bestPartnership.names is list && data.bestPartnership.names.size() == 2
+        )) &&
+        (!('toughestPartnership' in data) || (
+          data.toughestPartnership is map &&
+          data.toughestPartnership.playerIds is list && data.toughestPartnership.playerIds.size() == 2 &&
+          data.toughestPartnership.names is list && data.toughestPartnership.names.size() == 2
+        )) &&
+        (!('topRivalry' in data) || (
+          data.topRivalry is map &&
+          data.topRivalry.winnerName is string && data.topRivalry.winnerName.size() <= 60 &&
+          data.topRivalry.loserName is string && data.topRivalry.loserName.size() <= 60 &&
+          data.topRivalry.wins is int && data.topRivalry.losses is int
+        )) &&
+        data.notableMoments is list && data.notableMoments.size() <= 6 &&
+        (data.notableMoments.size() == 0 || (
+          data.notableMoments[0] is map &&
+          data.notableMoments[0].id is string && data.notableMoments[0].id.size() <= 40 &&
+          data.notableMoments[0].label is string && data.notableMoments[0].label.size() <= 60 &&
+          data.notableMoments[0].tone in ['brand', 'teamA', 'teamB', 'teamC', 'danger']
         )) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
@@ -565,7 +676,7 @@ service cloud.firestore {
           'sittingOutName', 'playerNames', 'rounds', 'startedAtMs',
           'endedAtMs', 'expiresAtMs',
           'sessionStartedAtMs', 'sessionPauseLog', 'sessionGamesPlayed',
-          'sessionPlayerStats', 'sessionGameSummaries',
+          'sessionPlayerStats', 'sessionGameSummaries', 'groupStandings',
           'createdAt', 'updatedAt'
         ]) &&
         isValidLiveShare(incoming()) &&
@@ -604,7 +715,7 @@ service cloud.firestore {
               'finalScores', 'nextDealerName', 'sittingOutName', 'playerNames',
               'rounds', 'startedAtMs', 'endedAtMs', 'expiresAtMs',
               'sessionStartedAtMs', 'sessionPauseLog', 'sessionGamesPlayed',
-              'sessionPlayerStats', 'sessionGameSummaries',
+              'sessionPlayerStats', 'sessionGameSummaries', 'groupStandings',
               'updatedAt'
             ])
           ) ||
@@ -672,6 +783,72 @@ service cloud.firestore {
             ])
           ) ||
           // Action 2: Owner permanently revokes this recap link (terminal state)
+          (
+            request.resource.data.revoked == true &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revoked', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidShareToken(recapId) && existing().ownerUid == request.auth.uid;
+    }
+
+    match /yearlyRecaps/{recapId} {
+      // Single-document read by unguessable share token (no login required) while unrevoked, or by owner
+      allow get: if isValidShareToken(recapId) && (
+        existing().revoked == false ||
+        (isSignedIn() && existing().ownerUid == request.auth.uid)
+      );
+
+      // Listing strictly restricted to the signed-in owner's own yearly recaps (no public enumeration)
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidShareToken(recapId) &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.revoked == false &&
+        request.resource.data.keys().hasAll([
+          'ownerUid', 'year', 'scopeKey', 'groupName', 'revoked',
+          'defaultLayout', 'defaultIncludeAllDetails', 'defaultRankingMetric',
+          'dateRangeText', 'sessionsCount', 'gamesPlayedCount', 'totalRoundsCount',
+          'totalDurationText', 'totalGrossPoints', 'playerCount', 'playerNamesLine',
+          'players', 'progression', 'progressionLabels', 'monthlyActivity',
+          'pointSources', 'awards', 'notableMoments', 'createdAt', 'updatedAt'
+        ]) &&
+        request.resource.data.keys().hasOnly([
+          'ownerUid', 'year', 'scopeKey', 'groupName', 'revoked',
+          'defaultLayout', 'defaultIncludeAllDetails', 'defaultRankingMetric',
+          'dateRangeText', 'sessionsCount', 'gamesPlayedCount', 'totalRoundsCount',
+          'totalDurationText', 'totalGrossPoints', 'busiestMonthLabel',
+          'playerCount', 'playerNamesLine', 'players', 'progression',
+          'progressionLabels', 'monthlyActivity', 'pointSources', 'awards',
+          'bestPartnership', 'toughestPartnership', 'topRivalry', 'notableMoments',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidYearlyRecap(request.resource.data);
+
+      allow update: if isSignedIn() &&
+        isValidShareToken(recapId) &&
+        isValidYearlyRecap(request.resource.data) &&
+        resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.ownerUid == resource.data.ownerUid &&
+        request.resource.data.year == resource.data.year &&
+        request.resource.data.scopeKey == resource.data.scopeKey &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        resource.data.revoked == false && (
+          // Action 1: Owner refreshes yearly recap snapshot or default display options
+          (
+            request.resource.data.revoked == false &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'groupName', 'defaultLayout', 'defaultIncludeAllDetails', 'defaultRankingMetric',
+              'dateRangeText', 'sessionsCount', 'gamesPlayedCount', 'totalRoundsCount',
+              'totalDurationText', 'totalGrossPoints', 'busiestMonthLabel',
+              'playerCount', 'playerNamesLine', 'players', 'progression',
+              'progressionLabels', 'monthlyActivity', 'pointSources', 'awards',
+              'bestPartnership', 'toughestPartnership', 'topRivalry', 'notableMoments',
+              'updatedAt'
+            ])
+          ) ||
+          // Action 2: Owner permanently revokes this yearly recap link (terminal state)
           (
             request.resource.data.revoked == true &&
             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revoked', 'updatedAt'])

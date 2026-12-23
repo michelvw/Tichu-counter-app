@@ -8,7 +8,121 @@ import {
   Session,
   SessionLeaderboardEntry,
   SessionStats,
+  StatsPeriod,
 } from "./models";
+
+export function getGameCalendarYear(
+  game: Game,
+  parentSession?: Session | null
+): number | null {
+  const ts = game.startedAt > 0 ? game.startedAt : parentSession?.startedAt ?? 0;
+  if (!Number.isFinite(ts) || ts <= 0) return null;
+  const year = new Date(ts).getFullYear();
+  return year >= 2000 && year <= 2100 ? year : null;
+}
+
+export function getSessionCalendarYear(
+  session: Session,
+  sessionGames: Game[] = []
+): number | null {
+  let ts = session.startedAt > 0 ? session.startedAt : 0;
+  if (ts <= 0) {
+    const firstWithTs = sessionGames.find((g) => g.startedAt > 0);
+    ts = firstWithTs?.startedAt ?? 0;
+  }
+  if (!Number.isFinite(ts) || ts <= 0) return null;
+  const year = new Date(ts).getFullYear();
+  return year >= 2000 && year <= 2100 ? year : null;
+}
+
+export function collectAvailableYears(
+  sessions: Session[],
+  gamesBySessionId: Record<string, Game[]>
+): number[] {
+  const years = new Set<number>();
+  for (const s of sessions) {
+    const games = gamesBySessionId[s.id] ?? [];
+    for (const g of games) {
+      if (g.winner == null) continue;
+      const yr = getGameCalendarYear(g, s);
+      if (yr != null) years.add(yr);
+    }
+  }
+  return Array.from(years).sort((a, b) => b - a);
+}
+
+/**
+ * Returns true if a session belongs to the selected group filter.
+ * - "__all__": every session matches.
+ * - "__ungrouped__": every existing roster player in the session has no groups.
+ * - Named group: every existing roster player in the session belongs to that group.
+ */
+export function sessionMatchesGroup(
+  session: Session,
+  groupFilter: string,
+  playersById: Record<string, Player>
+): boolean {
+  if (!groupFilter || groupFilter === "__all__") return true;
+  const existingRosterPlayers = session.playerIds
+    .map((pid) => playersById[pid])
+    .filter((p): p is Player => p != null);
+  if (existingRosterPlayers.length === 0) return false;
+
+  if (groupFilter === "__ungrouped__") {
+    return existingRosterPlayers.every((p) => (p.groups?.length ?? 0) === 0);
+  }
+
+  const key = groupFilter.trim().toLowerCase();
+  return existingRosterPlayers.every((p) =>
+    (p.groups ?? []).some((g) => g.toLowerCase() === key)
+  );
+}
+
+/**
+ * Auto-detects the best matching Group for a session's participants.
+ * Prefers a group that contains 100% of existing session players; falls back
+ * to a clear majority (>50%, at least 2 players) if an ungrouped guest joined.
+ */
+export function detectSessionGroup(
+  session: Session | null | undefined,
+  playersById: Record<string, Player>
+): string | null {
+  if (!session) return null;
+  const rosterPlayers = session.playerIds
+    .map((pid) => playersById[pid])
+    .filter((p): p is Player => p != null);
+  if (rosterPlayers.length === 0) return null;
+
+  const counts = new Map<string, { name: string; count: number }>();
+  for (const p of rosterPlayers) {
+    for (const g of p.groups ?? []) {
+      const trimmed = g.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      const prev = counts.get(key);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        counts.set(key, { name: trimmed, count: 1 });
+      }
+    }
+  }
+  if (counts.size === 0) return null;
+
+  const ranked = Array.from(counts.values()).sort((a, b) => {
+    if (b.count !== a.count) return b.count - a.count;
+    return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+  });
+
+  const best = ranked[0];
+  if (best.count === rosterPlayers.length) {
+    return best.name;
+  }
+  if (best.count >= 2 && best.count > rosterPlayers.length / 2) {
+    return best.name;
+  }
+  return null;
+}
 
 export function computePlayerSessionStats(
   player: Player | undefined | null,
@@ -142,21 +256,23 @@ export function computeSessionStats(
   };
 }
 
-export function computePlayerAllTimeStats(
+export interface PlayerStatsScopeOptions {
+  period?: StatsPeriod;
+  groupFilter?: string;
+  playersById?: Record<string, Player>;
+}
+
+export function computePlayerScopedStats(
   player: Player | undefined | null,
   playerId: string,
   allSessions: Session[],
-  gamesBySessionId: Record<string, Game[]>
+  gamesBySessionId: Record<string, Game[]>,
+  options: PlayerStatsScopeOptions = {}
 ): PlayerStats {
+  const { period = "allTime", groupFilter = "__all__", playersById } = options;
   const resetAt = player?.statsResetAt ?? 0;
-  const attendedSessions = allSessions.filter((s) => {
-    if (!s.playerIds.includes(playerId)) return false;
-    const games = gamesBySessionId[s.id] ?? [];
-    return games.some(
-      (g) => g.winner != null && (g.startedAt === 0 || g.startedAt > resetAt)
-    );
-  });
 
+  let sessionsAttended = 0;
   let gamesPlayed = 0;
   let gamesWon = 0;
   let gamesLost = 0;
@@ -168,12 +284,32 @@ export function computePlayerAllTimeStats(
   let grandTichuLost = 0;
   let doubleWins = 0;
 
-  for (const s of attendedSessions) {
-    const st = computePlayerSessionStats(
-      player,
-      playerId,
-      gamesBySessionId[s.id] ?? []
-    );
+  for (const s of allSessions) {
+    if (!s.playerIds.includes(playerId)) continue;
+    if (
+      groupFilter &&
+      groupFilter !== "__all__" &&
+      playersById &&
+      !sessionMatchesGroup(s, groupFilter, playersById)
+    ) {
+      continue;
+    }
+
+    const sessionGames = (gamesBySessionId[s.id] ?? []).filter((g) => {
+      if (g.winner == null) return false;
+      if (g.startedAt !== 0 && g.startedAt <= resetAt) return false;
+      if (typeof period === "number") {
+        return getGameCalendarYear(g, s) === period;
+      }
+      return true;
+    });
+
+    if (sessionGames.length === 0) continue;
+
+    const st = computePlayerSessionStats(player, playerId, sessionGames);
+    if (st.gamesPlayed === 0) continue;
+
+    sessionsAttended += 1;
     gamesPlayed += st.gamesPlayed;
     gamesWon += st.gamesWon;
     gamesLost += st.gamesLost;
@@ -196,7 +332,7 @@ export function computePlayerAllTimeStats(
   const avgPoints = gamesPlayed > 0 ? Math.round(totalPoints / gamesPlayed) : 0;
 
   return {
-    sessionsAttended: attendedSessions.length,
+    sessionsAttended,
     gamesPlayed,
     gamesWon,
     gamesLost,
@@ -210,6 +346,21 @@ export function computePlayerAllTimeStats(
     grandTichuLost,
     doubleWins,
   };
+}
+
+export function computePlayerAllTimeStats(
+  player: Player | undefined | null,
+  playerId: string,
+  allSessions: Session[],
+  gamesBySessionId: Record<string, Game[]>
+): PlayerStats {
+  return computePlayerScopedStats(
+    player,
+    playerId,
+    allSessions,
+    gamesBySessionId,
+    { period: "allTime" }
+  );
 }
 
 export function metricValue(
